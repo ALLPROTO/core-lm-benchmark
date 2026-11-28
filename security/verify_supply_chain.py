@@ -24,6 +24,15 @@ MAX_ARCHIVE_BYTES = 16_000_000
 MAX_ARCHIVE_MEMBER_BYTES = 8_000_000
 MAX_ARCHIVE_EXPANDED_BYTES = 64_000_000
 MAX_ARCHIVE_MEMBERS = 256
+ZIP_END_SIGNATURE = b"PK\x05\x06"
+ZIP_START_SIGNATURES = (b"PK\x03\x04", ZIP_END_SIGNATURE, b"PK\x07\x08")
+ZIP_CENTRAL_SIGNATURE = b"PK\x01\x02"
+ZIP64_LOCATOR_SIGNATURE = b"PK\x06\x07"
+ZIP64_END_SIGNATURE = b"PK\x06\x06"
+ZIP_END_RECORD = struct.Struct("<4s4H2IH")
+ZIP_CENTRAL_HEADER = struct.Struct("<4s6H3I5H2I")
+ZIP64_LOCATOR = struct.Struct("<4sIQI")
+ZIP64_END_RECORD_MIN_BYTES = 56
 FULL_SHA = re.compile(r"^[0-9a-f]{40}$")
 ACTION = re.compile(
     r"^\s*(?:-\s+)?uses:\s+([^@\s]+)@([^\s#]+)"
@@ -468,36 +477,101 @@ def matching_secret(data: bytes) -> str | None:
     return None
 
 
-def _zip_payloads(data: bytes, members: list[zipfile.ZipInfo]) -> dict[str, bytes]:
+def _looks_like_zip(data: bytes, name: str) -> bool:
+    if name.lower().endswith(".zip") or data.startswith(ZIP_START_SIGNATURES):
+        return True
+
+    # A prefixed ZIP has no signature at byte zero. Look for directory
+    # evidence within the ZIP comment window before classifying an opaque file.
+    tail = max(0, len(data) - ZIP_END_RECORD.size - 0xFFFF)
+    end = data.rfind(ZIP_END_SIGNATURE, tail)
+    while end != -1:
+        if end + ZIP_END_RECORD.size <= len(data):
+            locator = end - ZIP64_LOCATOR.size
+            if locator >= 0 and data.startswith(ZIP64_LOCATOR_SIGNATURE, locator):
+                _, _, declared, _ = ZIP64_LOCATOR.unpack_from(data, locator)
+                latest = locator - ZIP64_END_RECORD_MIN_BYTES
+                # A prefix can shift the ZIP64 end record's declared position.
+                if latest >= 0 and (
+                    data.startswith(ZIP64_END_SIGNATURE, latest)
+                    or (declared <= latest and data.startswith(ZIP64_END_SIGNATURE, declared))
+                ):
+                    return True
+
+            _, _, _, _, _, size, offset, _ = ZIP_END_RECORD.unpack_from(data, end)
+            first = end - size
+            if (size >= ZIP_CENTRAL_HEADER.size and offset <= first
+                    and data.startswith(ZIP_CENTRAL_SIGNATURE, first)):
+                entry = ZIP_CENTRAL_HEADER.unpack_from(data, first)
+                if first + ZIP_CENTRAL_HEADER.size + sum(entry[10:13]) <= end:
+                    return True
+        end = data.rfind(ZIP_END_SIGNATURE, tail, end)
+    return False
+
+
+def _zip_directory(data: bytes) -> tuple[int, list[int]]:
+    """Bound the actual central directory before ZipFile creates ZipInfo objects."""
+    end = len(data) - ZIP_END_RECORD.size
+    if end < 0:
+        raise ValueError("missing ZIP end record")
+    signature, disk, start_disk, disk_count, count, size, offset, comment = (
+        ZIP_END_RECORD.unpack_from(data, end)
+    )
+    locator = end - ZIP64_LOCATOR.size
+    # ZipFile can substitute ZIP64 offsets for the classic directory fields.
+    if (signature != ZIP_END_SIGNATURE or disk or start_disk or comment
+            or disk_count != count or offset + size != end
+            or (locator >= 0 and data.startswith(ZIP64_LOCATOR_SIGNATURE, locator))):
+        raise ValueError("unsupported or incomplete ZIP directory")
+
+    positions = []
+    position = offset
+    while position < end:
+        if len(positions) == MAX_ARCHIVE_MEMBERS:
+            raise ValueError("too many archive members")
+        if position + ZIP_CENTRAL_HEADER.size > end:
+            raise ValueError("truncated ZIP directory")
+        entry = ZIP_CENTRAL_HEADER.unpack_from(data, position)
+        if entry[0] != ZIP_CENTRAL_SIGNATURE:
+            raise ValueError("invalid ZIP directory entry")
+        positions.append(position)
+        position += ZIP_CENTRAL_HEADER.size + sum(entry[10:13])
+    if position != end or len(positions) != count:
+        raise ValueError("inconsistent ZIP directory size or entry count")
+    return offset, positions
+
+
+def _zip_payloads(
+    data: bytes, members: list[zipfile.ZipInfo], offset: int, positions: list[int]
+) -> dict[str, bytes]:
     """Validate complete classic-ZIP coverage, rejecting overlays and ambiguity.
 
     Deliberately support only stored/deflated, single-disk, no-descriptor ZIPs
     without comments/extra fields. The frozen prepared package uses this subset.
     ZIP64 and other formats fail closed, rather than receiving partial scans.
     """
-    if len(data) < 22:
-        raise ValueError("missing ZIP end record")
-    end = struct.unpack("<4s4H2IH", data[-22:])
-    signature, disk, start_disk, disk_count, count, size, offset, comment = end
-    if (signature != b"PK\x05\x06" or disk or start_disk or comment
-            or disk_count != count or count != len(members)
-            or offset + size != len(data) - 22):
-        raise ValueError("unsupported or incomplete ZIP directory")
-    position, local = offset, 0
+    local = 0
     payloads: dict[str, bytes] = {}
-    for member in members:
-        if position + 46 > len(data) - 22:
-            raise ValueError("truncated ZIP directory")
-        c = struct.unpack("<4s6H3I5H2I", data[position:position + 46])
-        if (c[0] != b"PK\x01\x02" or c[3] not in (0, 0x800)
-                or c[4] not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED)
+    # Pair in directory order, then check coverage in local header order.
+    entries = sorted(
+        zip(members, positions, strict=True),
+        key=lambda entry: entry[0].header_offset,
+    )
+    for member, position in entries:
+        c = ZIP_CENTRAL_HEADER.unpack_from(data, position)
+        flags, method = c[3], c[4]
+        # In addition to UTF-8, DEFLATE permits compression options in bits 1 and 2.
+        allowed_flags = 0x806 if method == zipfile.ZIP_DEFLATED else 0x800
+        if (flags & ~allowed_flags
+                or method not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED)
                 or c[11] or c[12] or c[13] or c[16] != local
                 or member.header_offset != local):
             raise ValueError("unsupported ZIP features or noncontiguous entries")
-        name_end = position + 46 + c[10]
-        if name_end > len(data) - 22 or local + 30 > offset:
+        name_start = position + ZIP_CENTRAL_HEADER.size
+        name_end = name_start + c[10]
+        if local + 30 > offset:
             raise ValueError("truncated ZIP header")
-        central_name = data[position + 46:name_end]
+        central_name = data[name_start:name_end]
         h = struct.unpack("<4s5H3I2H", data[local:local + 30])
         if (h[0] != b"PK\x03\x04" or h[1:9] != (c[2], c[3], c[4], c[5], c[6], c[7], c[8], c[9])
                 or h[9] != c[10] or h[10]):
@@ -508,8 +582,8 @@ def _zip_payloads(data: bytes, members: list[zipfile.ZipInfo]) -> dict[str, byte
                 or c[8] != member.compress_size or c[9] != member.file_size):
             raise ValueError("inconsistent ZIP data extent")
         payloads[member.filename] = data[begin:finish]
-        local, position = finish, name_end
-    if local != offset or position != len(data) - 22:
+        local = finish
+    if local != offset:
         raise ValueError("uninspected ZIP prefix, gap, overlay, or trailing data")
     return payloads
 
@@ -525,25 +599,19 @@ def scanned_content_errors(data: bytes, display: str, name: str) -> list[str]:
     label = matching_secret(data)
     if label is not None:
         errors.append(f"{display}: possible {label}")
-    archive = (
-        name.lower().endswith(".zip")
-        or data.startswith((b"PK\x03\x04", b"PK\x05\x06", b"PK\x07\x08"))
-        or zipfile.is_zipfile(io.BytesIO(data))
-    )
-    if not archive:
+    if not _looks_like_zip(data, name):
         if len(data) > MAX_SCANNED_BLOB_BYTES:
             errors.append(f"{display}: file exceeds deterministic secret-scan limit")
         return errors
     if len(data) > MAX_ARCHIVE_BYTES:
         return errors + [f"{display}: archive exceeds deterministic secret-scan limit"]
     try:
+        offset, positions = _zip_directory(data)
         with zipfile.ZipFile(io.BytesIO(data)) as z:
             members = z.infolist()
-            if len(members) > MAX_ARCHIVE_MEMBERS:
-                raise ValueError("too many archive members")
             if sum(m.file_size for m in members) > MAX_ARCHIVE_EXPANDED_BYTES:
                 raise ValueError("archive expanded size exceeds limit")
-            compressed_payloads = _zip_payloads(data, members)
+            compressed_payloads = _zip_payloads(data, members, offset, positions)
             names: set[str] = set()
             total = 0
             for member in members:
@@ -593,11 +661,17 @@ def scanned_content_errors(data: bytes, display: str, name: str) -> list[str]:
                 if total > MAX_ARCHIVE_EXPANDED_BYTES:
                     raise ValueError("actual archive expanded size exceeds limit")
                 nested = (
-                    normalized.lower().endswith((".zip", ".tar", ".gz", ".bz2", ".xz", ".7z", ".rar"))
-                    or payload.startswith((b"PK\x03\x04", b"PK\x05\x06", b"PK\x07\x08",
-                                           b"\x1f\x8b", b"BZh", b"\xfd7zXZ\x00", b"7z\xbc\xaf\x27\x1c", b"Rar!"))
+                    _looks_like_zip(payload, normalized)
+                    or normalized.lower().endswith(
+                        (".tar", ".gz", ".bz2", ".xz", ".7z", ".rar", ".zst", ".zstd", ".tzst")
+                    )
+                    or payload.startswith(
+                        (b"\x1f\x8b", b"BZh", b"\xfd7zXZ\x00", b"7z\xbc\xaf\x27\x1c",
+                         b"Rar!", b"\x28\xb5\x2f\xfd")
+                    )
+                    # Zstandard streams can begin with a skippable frame.
+                    or (payload[1:4] == b"\x2a\x4d\x18" and 0x50 <= payload[0] <= 0x5F)
                     or payload[257:262] == b"ustar"
-                    or zipfile.is_zipfile(io.BytesIO(payload))
                 )
                 if nested:
                     raise ValueError("nested archive is not permitted")

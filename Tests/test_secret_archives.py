@@ -43,6 +43,16 @@ class ArchiveSecretTests(unittest.TestCase):
         self.assertEqual(self.scan(payload, "not-a-zip.bin"), [])
         self.assertTrue(self.scan(b"prefix" + payload, "polyglot.bin"))
 
+    def test_zip_like_tail_does_not_classify_ordinary_binary_as_archive(self):
+        binary = b"\x00ordinary binary payload\xff".ljust(64, b"\x00")
+        zip_like_tail = struct.pack(
+            "<4s4H2IH", b"PK\x05\x06", 0, 0, 1, 1, 46, len(binary) - 46, 0
+        )
+        payload = binary + zip_like_tail
+        self.assertEqual(self.scan(payload, "sample.bin"), [])
+        self.assertEqual(self.scan(archive([("sample.bin", payload)])), [])
+        self.assertTrue(self.scan(payload, "sample.zip"))
+
     def test_ordinary_blob_limit_not_relaxed(self):
         with mock.patch.object(scanner, "MAX_SCANNED_BLOB_BYTES", 20):
             self.assertTrue(self.scan(b"a" * 21, "plain.txt"))
@@ -65,10 +75,23 @@ class ArchiveSecretTests(unittest.TestCase):
         with mock.patch.object(scanner, "MAX_ARCHIVE_MEMBERS", 1):
             self.assertTrue(self.scan(payload))
 
+    def test_archive_count_limit_is_enforced_before_opening_zip(self):
+        entries = [(f"public-{index}", b"public") for index in range(257)]
+        at_limit = archive(entries[:256])
+        over_limit = archive(entries)
+        self.assertEqual(self.scan(at_limit), [])
+        with mock.patch.object(scanner.zipfile, "ZipFile", wraps=zipfile.ZipFile) as open_zip:
+            self.assertTrue(self.scan(over_limit))
+            open_zip.assert_not_called()
+
     def test_nested_archive_rejected(self):
         nested = archive([("public", b"public")])
-        for name in ("inner.zip", "inner.bin"):
-            self.assertTrue(self.scan(archive([(name, nested)])))
+        for name, payload in (
+            ("inner.zip", nested),
+            ("inner.bin", nested),
+            ("inner.bin", b"prefix" + nested),
+        ):
+            self.assertTrue(self.scan(archive([(name, payload)])))
 
     def test_concatenated_zip_and_trailing_bytes_rejected(self):
         secret = b"gh" + b"p_" + b"A" * 30
@@ -76,6 +99,50 @@ class ArchiveSecretTests(unittest.TestCase):
         public = archive([("public", b"public")])
         self.assertTrue(self.scan(hidden + public))
         self.assertTrue(self.scan(public + b"trailing"))
+
+    def test_central_directory_may_list_members_in_a_different_order(self):
+        payload = archive([("first.txt", b"public"), ("second.txt", b"also public")])
+        directory = payload.index(b"PK\x01\x02")
+        second_record = payload.index(b"PK\x01\x02", directory + 4)
+        end_record = len(payload) - 22
+        reordered = (
+            payload[:directory]
+            + payload[second_record:end_record]
+            + payload[directory:second_record]
+            + payload[end_record:]
+        )
+        with zipfile.ZipFile(io.BytesIO(reordered)) as z:
+            self.assertEqual(z.namelist(), ["second.txt", "first.txt"])
+            self.assertIsNone(z.testzip())
+        self.assertEqual(self.scan(reordered), [])
+
+    def test_gap_between_local_members_is_rejected(self):
+        payload = bytearray(archive([("a", b"public"), ("b", b"also public")]))
+        directory = payload.index(b"PK\x01\x02")
+        second_record = payload.index(b"PK\x01\x02", directory + 4)
+        second_header = struct.unpack_from("<I", payload, second_record + 42)[0]
+        gap = b"\x00"
+        # Keep the directory and its second local-header offset consistent.
+        struct.pack_into("<I", payload, second_record + 42, second_header + len(gap))
+        struct.pack_into("<I", payload, len(payload) - 6, directory + len(gap))
+        payload[second_header:second_header] = gap
+        with zipfile.ZipFile(io.BytesIO(payload)) as z:
+            self.assertIsNone(z.testzip())
+        self.assertTrue(self.scan(bytes(payload)))
+
+    def test_compression_option_flags_are_accepted_only_for_deflate(self):
+        cases = ((zipfile.ZIP_DEFLATED, False), (zipfile.ZIP_STORED, True))
+        for compression, expect_errors in cases:
+            for name in ("public.txt", "caf\u00e9.txt"):
+                for options in (0x2, 0x4, 0x6):
+                    with self.subTest(compression=compression, name=name, options=options):
+                        payload = bytearray(archive([(name, b"public")], compression))
+                        directory = payload.index(b"PK\x01\x02")
+                        # Set the option bits while preserving any UTF-8 flag.
+                        payload[6] |= options
+                        payload[directory + 8] |= options
+                        errors = self.scan(bytes(payload))
+                        self.assertEqual(bool(errors), expect_errors, errors)
 
     def test_lzma_and_comment_features_fail_closed(self):
         self.assertTrue(self.scan(archive([("a", b"public")], zipfile.ZIP_LZMA)))
@@ -100,6 +167,12 @@ class ArchiveSecretTests(unittest.TestCase):
                 member.write(b"public")
         self.assertTrue(self.scan(zip64.getvalue()))
 
+    def test_prefixed_zip64_is_recognized_without_extension(self):
+        with mock.patch.object(zipfile, "ZIP_FILECOUNT_LIMIT", 0):
+            payload = b"prefix" + archive([("public", b"public")])
+        self.assertTrue(self.scan(payload, "opaque.bin"))
+        self.assertTrue(self.scan(archive([("opaque.bin", payload)])))
+
     def test_stored_payload_cannot_hide_uninspected_tail(self):
         public = b"public"
         secret = b"gh" + b"p_" + b"A" * 30
@@ -118,6 +191,13 @@ class ArchiveSecretTests(unittest.TestCase):
 
     def test_nested_other_compression_rejected(self):
         self.assertTrue(self.scan(archive([("opaque.bin", gzip.compress(b"public"))])))
+
+    def test_nested_zstandard_rejected_without_extension(self):
+        # Single-segment Zstandard frame with one raw block containing b"public".
+        nested = b"\x28\xb5\x2f\xfd\x20\x06\x31\x00\x00public"
+        empty_skippable_frame = struct.pack("<II", 0x184D2A50, 0)
+        for payload in (nested, empty_skippable_frame + nested):
+            self.assertTrue(self.scan(archive([("opaque", payload)])))
 
     def test_malformed_archive_rejected(self):
         self.assertTrue(self.scan(b"not zip"))
