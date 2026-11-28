@@ -11,6 +11,8 @@ per-token measurements for a separate verifier.
   to check the published archive without loading a model.
 - [Reproduce the Qwen run](docs/QUICKSTART.md) to rerun the public-validation
   benchmark on Linux CPU or Apple Silicon.
+- [Read the Qwen and Pythia case study](docs/QWEN_PYTHIA_CASE_STUDY.md) for a
+  comparison of serialized cache size and next-token agreement after restoration.
 
 In the published v15 Qwen run, the saved containers occupied **18,344,733
 bytes** versus **37,650,432 bytes** for dense BF16 on the same inputs. The most
