@@ -27,11 +27,16 @@ class MaintainedOfflineTests(unittest.TestCase):
             preserved.write_bytes(b"test-only retained wheel")
             log = root / "calls.jsonl"
             bootstrap = root / "bootstrap-python"
+            # The shell's interpreter flags are script arguments to this fixture.
             bootstrap.write_text(
-                f"#!{sys.executable}\n"
-                + '''import json
+                f"#!{sys.executable} -B\n"
+                + '''import sys
+
+if not sys.dont_write_bytecode:
+    raise SystemExit("fake Python runtime must disable bytecode writes")
+
+import json
 import os
-import sys
 from pathlib import Path
 
 arguments = sys.argv[1:]
