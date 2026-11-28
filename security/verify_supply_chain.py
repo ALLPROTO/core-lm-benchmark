@@ -12,7 +12,8 @@ import yaml
 
 
 ROOT = Path(__file__).resolve().parents[1]
-MAX_SCANNED_BLOB_BYTES = 5_000_000
+MAX_SCANNED_BLOB_BYTES = 10_000_000
+MAX_SCANNED_MESSAGE_BYTES = 5_000_000
 FULL_SHA = re.compile(r"^[0-9a-f]{40}$")
 ACTION = re.compile(
     r"^\s*(?:-\s+)?uses:\s+([^@\s]+)@([^\s#]+)"
@@ -518,7 +519,7 @@ def reachable_message_errors() -> list[str]:
         scanned.add(object_id)
         try:
             size = int(run("git", "cat-file", "-s", object_id))
-            if size > MAX_SCANNED_BLOB_BYTES:
+            if size > MAX_SCANNED_MESSAGE_BYTES:
                 errors.append(
                     f"reachable Git {object_type} {object_id} exceeds "
                     "deterministic secret-scan limit"
