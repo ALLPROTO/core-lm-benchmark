@@ -216,6 +216,24 @@ class ModelCompatibilityAnalysisTests(unittest.TestCase):
         self.assertEqual(analysis["geometry"]["headDimension"], 256)
         self.assertEqual(analysis["geometry"]["hiddenSize"], 3072)
 
+    def test_head_dimension_range_applies_to_explicit_and_computed_values(self):
+        for explicit in (False, True):
+            for dimension in (7, 8, 512, 513):
+                with self.subTest(explicit=explicit, dimension=dimension):
+                    config = standard_config("llama", "LlamaForCausalLM")
+                    config["hidden_size"] = dimension * config["num_attention_heads"]
+                    if explicit:
+                        config["head_dim"] = dimension
+
+                    if 8 <= dimension <= 512:
+                        analysis = model_compatibility.analyze_config(config, self.registry)
+                        self.assertEqual(analysis["geometry"]["headDimension"], dimension)
+                    else:
+                        with self.assertRaisesRegex(
+                            model_compatibility.CompatibilityError, "head dimension"
+                        ):
+                            model_compatibility.analyze_config(config, self.registry)
+
     def test_smollm2_style_metadata_uses_the_llama_adapter_without_a_claim(self):
         config = standard_config("llama", "LlamaForCausalLM")
         config.update(

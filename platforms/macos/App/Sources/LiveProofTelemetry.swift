@@ -457,6 +457,7 @@ struct LiveProofTelemetryState {
 
     mutating func apply(line: String, expectedSessionID: String) throws {
         guard !isInvalid else { return }
+        guard stage != .complete else { throw orderError() }
         let message = try LiveProofEvent.parse(line)
         guard message.sessionID == expectedSessionID,
               sessionID == expectedSessionID,
@@ -715,7 +716,8 @@ struct LiveProofTelemetryState {
             )
 
         case "primary_evidence_sealed":
-            guard let validationBlocks,
+            guard stage == .metrics,
+                  let validationBlocks,
                   blockMetrics.count == validationBlocks,
                   layers.count == validationBlocks * 24,
                   nextLayerIndex == 0 else { throw orderError() }
@@ -749,7 +751,7 @@ struct LiveProofTelemetryState {
             record(message, label: "Evidence", detail: "Primary manifest sealed")
 
         case "result_sealed":
-            guard evidenceReference != nil else { throw orderError() }
+            guard stage == .evidence else { throw orderError() }
             try message.requireKeys(["result_sha256", "output_filename"])
             let filename = try message.factString("output_filename")
             guard let validationStartBlock, let validationBlocks,
@@ -766,7 +768,7 @@ struct LiveProofTelemetryState {
             record(message, label: "Result", detail: "Canonical result sealed")
 
         case "run_complete":
-            guard resultSHA256 != nil else { throw orderError() }
+            guard stage == .result else { throw orderError() }
             try message.requireKeys(["passed"])
             workerPassed = try message.factBoolean("passed")
             stage = .complete

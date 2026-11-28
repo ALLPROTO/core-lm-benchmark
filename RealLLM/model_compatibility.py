@@ -479,11 +479,14 @@ def analyze_config(
         context = _config_integer(config, ("max_position_embeddings",), label="context length", minimum=16, maximum=10_000_000)
     vocab = _config_integer(config, ("vocab_size",), label="vocabulary size", minimum=256, maximum=10_000_000)
     if "head_dim" in config:
-        head_dimension = _config_integer(config, ("head_dim",), label="head dimension", minimum=8, maximum=512)
+        head_dimension_value = config["head_dim"]
     else:
         if hidden % attention_heads:
             raise CompatibilityError("hidden size is not divisible by attention heads")
-        head_dimension = hidden // attention_heads
+        head_dimension_value = hidden // attention_heads
+    head_dimension = _require_positive_int(
+        head_dimension_value, label="head dimension", minimum=8, maximum=512
+    )
     if attention_heads % kv_heads:
         raise CompatibilityError("attention heads are not divisible by KV heads")
 

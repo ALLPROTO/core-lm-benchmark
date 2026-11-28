@@ -122,7 +122,7 @@ final class OperatorStore: ObservableObject {
                 action: action,
                 exitStatus: result.exitStatus,
                 observation: result.terminalObservation,
-                modelInventoryOutput: result.standardOutput,
+                modelInventoryOutput: result.modelInventoryOutput,
                 builtApplicationAvailable: builtApplicationAvailable
             )
             if action == .openBuiltApplication {

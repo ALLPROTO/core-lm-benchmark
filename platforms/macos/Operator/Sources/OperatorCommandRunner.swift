@@ -17,7 +17,7 @@ struct OperatorCommandResult: Equatable {
     let finalSequence: UInt64
     let exitStatus: Int32
     let output: String
-    let standardOutput: String
+    let modelInventoryOutput: Data?
     let terminalObservation: OperatorTerminalObservation
     let integrityError: String?
 }
@@ -214,9 +214,24 @@ private final class OperatorCombinedOutput: @unchecked Sendable {
         }
         return sections.joined(separator: "\n")
     }
+}
 
-    func standardOutputSnapshot() -> String {
-        standardOutput.snapshot()
+// Only the stdout drain writes this capture. Completion reads it after the
+// drains finish.
+private final class OperatorModelInventoryOutput: @unchecked Sendable {
+    private(set) var bytes: Data? = Data()
+
+    func append(_ incoming: Data) {
+        guard let count = bytes?.count else { return }
+        guard incoming.count <= OperatorModelInventoryValidator.maximumBytes - count else {
+            invalidate()
+            return
+        }
+        bytes?.append(incoming)
+    }
+
+    func invalidate() {
+        bytes = nil
     }
 }
 
@@ -227,13 +242,19 @@ final class OperatorProofTerminalObserver: @unchecked Sendable {
         "END-TO-END PROOF VERIFIED — METRIC FAIL: "
         + "the locally built app ran pinned Qwen on MPS,"
 
-    private let maximumPendingBytes = 64 * 1024
+    private static let maximumPendingBytes = 64 * 1024
+    private let maximumStdoutPendingBytes: Int
     private let lock = NSLock()
     private var stdoutPending = Data()
     private var stderrPending = Data()
     private var stdoutDroppingOversizedLine = false
     private var stderrDroppingOversizedLine = false
     private var state: OperatorProofTerminalState = .none
+
+    init(maximumStdoutPendingBytes: Int? = nil) {
+        self.maximumStdoutPendingBytes = maximumStdoutPendingBytes
+            ?? Self.maximumPendingBytes
+    }
 
     func consume(_ data: Data, stream: OperatorOutputStream) {
         guard !data.isEmpty else { return }
@@ -302,7 +323,8 @@ final class OperatorProofTerminalObserver: @unchecked Sendable {
             pending.removeSubrange(...newline)
             observeLocked(line, stdout: stdout, terminated: true)
         }
-        if pending.count > maximumPendingBytes {
+        let limit = stdout ? maximumStdoutPendingBytes : Self.maximumPendingBytes
+        if pending.count > limit {
             state = .ambiguous
             pending.removeAll(keepingCapacity: true)
             droppingOversizedLine = true
@@ -464,7 +486,12 @@ final class OperatorCommandRunner {
             home: environment["HOME"] ?? "",
             hostname: hostname
         )
-        let terminalObserver = OperatorProofTerminalObserver()
+        let modelInventoryOutput = action == .modelCompatibility
+            ? OperatorModelInventoryOutput() : nil
+        let terminalObserver = OperatorProofTerminalObserver(
+            maximumStdoutPendingBytes: modelInventoryOutput == nil
+                ? nil : OperatorModelInventoryValidator.maximumBytes
+        )
         let process = Process()
         let stdoutPipe = Pipe()
         let stderrPipe = Pipe()
@@ -582,11 +609,17 @@ final class OperatorCommandRunner {
                 do {
                     while let data = try handle.read(upToCount: 16 * 1024),
                           !data.isEmpty {
+                        if stream == .standardOutput {
+                            modelInventoryOutput?.append(data)
+                        }
                         terminalObserver.consume(data, stream: stream)
                         output.append(data, stream: stream)
                         publish()
                     }
                 } catch {
+                    if stream == .standardOutput {
+                        modelInventoryOutput?.invalidate()
+                    }
                     output.append(
                         Data("[operator output drain failed]\n".utf8),
                         stream: stream
@@ -644,7 +677,7 @@ final class OperatorCommandRunner {
                         finalSequence: finalSequence,
                         exitStatus: status,
                         output: output.rendered(),
-                        standardOutput: output.standardOutputSnapshot(),
+                        modelInventoryOutput: modelInventoryOutput?.bytes,
                         terminalObservation: terminalObserver.observation(),
                         integrityError: integrityErrors.isEmpty
                             ? nil

@@ -661,7 +661,7 @@ struct OperatorTests {
                 action: .modelCompatibility,
                 exitStatus: 0,
                 observation: OperatorTerminalObservation(proof: .none),
-                modelInventoryOutput: Self.canonicalModelInventory,
+                modelInventoryOutput: Data(Self.canonicalModelInventory.utf8),
                 builtApplicationAvailable: false
             ) == .modelInventoryListed
         )
@@ -670,9 +670,11 @@ struct OperatorTests {
                 action: .modelCompatibility,
                 exitStatus: 0,
                 observation: OperatorTerminalObservation(proof: .none),
-                modelInventoryOutput: Self.canonicalModelInventory.replacingOccurrences(
-                    of: "\"modelExecuted\":false",
-                    with: "\"modelExecuted\":true"
+                modelInventoryOutput: Data(
+                    Self.canonicalModelInventory.replacingOccurrences(
+                        of: "\"modelExecuted\":false",
+                        with: "\"modelExecuted\":true"
+                    ).utf8
                 ),
                 builtApplicationAvailable: false
             )
@@ -773,6 +775,109 @@ struct OperatorTests {
         #expect(written.wait(timeout: .now() + 1) == .success)
     }
 
+    enum InventoryOutputCase: CaseIterable {
+        case redactedHostname
+        case maximumSize
+        case oversized
+        case containsNUL
+        case stderrOnly
+    }
+
+    @Test(arguments: InventoryOutputCase.allCases)
+    func realRunnerUsesCompleteRawInventoryStdout(_ example: InventoryOutputCase) throws {
+        let launcher = try builtCommandLauncher()
+        let dispatcher = """
+            #!/bin/sh
+            /bin/cat fixture-stdout
+            /bin/cat fixture-stderr >&2
+            """
+        let fixture = try makeFixture(
+            dispatcher: dispatcher,
+            commandLauncher: launcher
+        )
+        defer { fixture.remove() }
+        let hostname = example == .redactedHostname ? "core" : "fixture-host"
+        let canonical = Data(Self.canonicalModelInventory.utf8)
+        var stderr = Data("inventory diagnostic\n".utf8)
+        let stdout: Data
+        switch example {
+        case .redactedHostname:
+            stdout = canonical
+        case .maximumSize, .oversized:
+            let padding = String(
+                repeating: "a",
+                count: OperatorModelInventoryValidator.maximumBytes - canonical.count + 1
+            )
+            let report = Self.canonicalModelInventory.replacingOccurrences(
+                of: "\"a\"", with: "\"\(padding)\""
+            )
+            stdout = Data((report + (example == .oversized ? "x" : "")).utf8)
+        case .containsNUL:
+            stdout = Data([0]) + canonical
+        case .stderrOnly:
+            stdout = Data()
+            stderr = canonical
+        }
+        try stdout.write(to: fixture.root.appendingPathComponent("fixture-stdout"))
+        try stderr.write(to: fixture.root.appendingPathComponent("fixture-stderr"))
+        let environment = try runtimeEnvironment(fixture: fixture)
+        let runner = OperatorCommandRunner(
+            sourceEnvironment: environment,
+            hostname: hostname
+        )
+        let capture = LockedRunCapture()
+        let completed = DispatchSemaphore(value: 0)
+        let handle = try runner.run(
+            action: .modelCompatibility,
+            configuration: fixture.configuration,
+            onOutput: { capture.append($0) },
+            completion: {
+                capture.finish($0)
+                completed.signal()
+            }
+        )
+        let didComplete = completed.wait(timeout: .now() + 10) == .success
+        if !didComplete {
+            handle.cancel()
+            _ = completed.wait(timeout: .now() + 10)
+        }
+        try #require(didComplete)
+        let value = capture.value()
+        let result = try #require(value.result)
+        #expect(result.exitStatus == 0)
+        #expect(result.integrityError == nil)
+        #expect(result.modelInventoryOutput == (example == .oversized ? nil : stdout))
+        #expect(value.snapshots.last?.text == result.output)
+
+        func outcome() throws -> OperatorOutcome {
+            try OperatorTerminalClassifier.outcome(
+                action: .modelCompatibility,
+                exitStatus: result.exitStatus,
+                observation: result.terminalObservation,
+                modelInventoryOutput: result.modelInventoryOutput,
+                builtApplicationAvailable: false
+            )
+        }
+        switch example {
+        case .redactedHostname:
+            #expect(try outcome() == .modelInventoryListed)
+            #expect(result.output.contains("<host>lm-model-compatibility-inspection-v1"))
+            #expect(value.snapshots.allSatisfy { !$0.text.contains(hostname) })
+        case .maximumSize:
+            #expect(try outcome() == .modelInventoryListed)
+            #expect(result.output.contains("[oversized output line redacted]"))
+        case .oversized:
+            #expect(throws: OperatorValidationError.self) { try outcome() }
+            #expect(result.output.contains("inventory diagnostic"))
+        case .containsNUL:
+            #expect(throws: OperatorValidationError.self) { try outcome() }
+            #expect(result.output.contains(Self.canonicalModelInventory))
+        case .stderrOnly:
+            #expect(throws: OperatorValidationError.self) { try outcome() }
+            #expect(result.output == "[stderr]\n" + Self.canonicalModelInventory)
+        }
+    }
+
     @Test
     func realRunnerDrainsBothStreamsThroughEOFBeforeCompletion() throws {
         let launcher = try builtCommandLauncher()
@@ -844,6 +949,7 @@ struct OperatorTests {
         #expect(elapsed >= 0.8)
         #expect(result.exitStatus == 0)
         #expect(result.integrityError == nil)
+        #expect(result.modelInventoryOutput == nil)
         #expect(result.terminalObservation.proof == .proofPass)
         #expect(result.output.contains("stdout-2999"))
         #expect(result.output.contains("stderr-2999"))

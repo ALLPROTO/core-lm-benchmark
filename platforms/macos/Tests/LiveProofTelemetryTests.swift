@@ -275,7 +275,7 @@ struct LiveProofTelemetryTests {
     }
 
     @Test
-    func acceptsOneCompleteHashChainedRealBlock() throws {
+    func requiresOneOrderedSealingSequenceForAHashChainedBlock() throws {
         let sessionID = UUID().uuidString.lowercased()
         var builder = EventBuilder(sessionID: sessionID)
         var state = LiveProofTelemetryState()
@@ -340,27 +340,36 @@ struct LiveProofTelemetryTests {
                 "prediction_tokens": 128
             ])
         )
-        lines.append(
-            try builder.line("primary_evidence_sealed", facts: [
+        let sealingEvents: [(String, [String: Any])] = [
+            ("primary_evidence_sealed", [
                 "container_count": 24,
                 "container_bytes": (0..<24).reduce(0) { $0 + 1_000 + $1 },
                 "blocks": 1,
                 "prediction_tokens": 128,
                 "manifest_sha256": String(repeating: "d", count: 64)
-            ])
-        )
-        lines.append(
-            try builder.line("result_sealed", facts: [
+            ]),
+            ("result_sealed", [
                 "result_sha256": String(repeating: "e", count: 64),
                 "output_filename": "validation-064-064.json"
-            ])
-        )
-        lines.append(
-            try builder.line("run_complete", facts: ["passed": true])
-        )
+            ]),
+            ("run_complete", ["passed": true])
+        ]
 
         for line in lines {
             try state.apply(line: line, expectedSessionID: sessionID)
+        }
+        for (event, facts) in sealingEvents {
+            let line = try builder.line(event, facts: facts)
+            try state.apply(line: line, expectedSessionID: sessionID)
+
+            var duplicateBuilder = builder
+            let duplicate = try duplicateBuilder.line(event, facts: facts)
+            var duplicateState = state
+            #expect(throws: SecurityValidationError.self, "Repeated \(event)") {
+                try duplicateState.apply(
+                    line: duplicate, expectedSessionID: sessionID
+                )
+            }
         }
 
         #expect(state.stage == .complete)

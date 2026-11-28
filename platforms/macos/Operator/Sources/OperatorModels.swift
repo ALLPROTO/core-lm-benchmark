@@ -378,7 +378,7 @@ enum OperatorTerminalClassifier {
         action: OperatorAction,
         exitStatus: Int32,
         observation: OperatorTerminalObservation,
-        modelInventoryOutput: String = "",
+        modelInventoryOutput: Data? = nil,
         builtApplicationAvailable: Bool
     ) throws -> OperatorOutcome {
         guard exitStatus == 0 else {
@@ -439,6 +439,7 @@ enum OperatorTerminalClassifier {
 }
 
 enum OperatorModelInventoryValidator {
+    static let maximumBytes = 128 * 1024
     static let expectedRegistrySHA256 =
         "05b1900a44462902a1a823a7e4213043cca3613a63c53f042ededa72dcbb9680"
     private static let expectedKeys: Set<String> = [
@@ -454,10 +455,10 @@ enum OperatorModelInventoryValidator {
         "schemaVersion"
     ]
 
-    static func validate(_ output: String) throws {
-        let bytes = Data(output.utf8)
-        guard !bytes.isEmpty,
-              bytes.count <= 128 * 1024,
+    static func validate(_ output: Data?) throws {
+        guard let bytes = output,
+              !bytes.isEmpty,
+              bytes.count <= maximumBytes,
               bytes.last == 0x0A,
               bytes.dropLast().allSatisfy({ $0 >= 0x20 && $0 <= 0x7E }),
               bytes.dropLast().allSatisfy({ $0 != 0x0A }) else {
