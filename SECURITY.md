@@ -145,9 +145,10 @@ cache is absent or invalid.
 
 ### Bounded ZIP secret inspection
 
-The ordinary raw-file and Git-message limit remains 5,000,000 bytes. ZIP blobs
-may be at most 16,000,000 bytes and are scanned both as raw bytes and as
-decompressed members, in the working tree and across all reachable Git refs.
+The ordinary raw-file limit is 10,000,000 bytes, and the Git-message limit is
+5,000,000 bytes. ZIP blobs may be at most 16,000,000 bytes. The scanner checks
+their raw bytes and decompressed members in the working tree and across all
+reachable Git refs.
 Supported archives are single-disk classic ZIPs using stored/deflated members,
 without data descriptors, ZIP64, comments, or extra fields. Complete byte
 coverage rejects prefixes, gaps, concatenated archives, and trailing data.

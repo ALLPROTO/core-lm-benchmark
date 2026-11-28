@@ -228,8 +228,10 @@ class ArchiveSecretTests(unittest.TestCase):
         self.assertTrue(self.scan(bytes(payload)))
 
     def test_large_classic_archive_is_fully_inspected(self):
-        public = b"a" * (scanner.MAX_SCANNED_BLOB_BYTES + 1)
-        payload = archive([("public.txt", public)], zipfile.ZIP_STORED)
+        public = b"a" * (scanner.MAX_SCANNED_BLOB_BYTES // 2 + 1)
+        payload = archive(
+            [("first.txt", public), ("second.txt", public)], zipfile.ZIP_STORED
+        )
         self.assertGreater(len(payload), scanner.MAX_SCANNED_BLOB_BYTES)
         self.assertEqual(self.scan(payload), [])
 

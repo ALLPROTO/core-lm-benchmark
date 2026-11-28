@@ -17,7 +17,8 @@ import yaml
 
 
 ROOT = Path(__file__).resolve().parents[1]
-MAX_SCANNED_BLOB_BYTES = 5_000_000
+MAX_SCANNED_BLOB_BYTES = 10_000_000
+MAX_SCANNED_MESSAGE_BYTES = 5_000_000
 # Larger ZIPs are admitted only through bounded, fail-closed content inspection.
 # These limits do not relax the ordinary blob or commit-message size policy.
 MAX_ARCHIVE_BYTES = 16_000_000
@@ -588,7 +589,9 @@ def _zip_payloads(
     return payloads
 
 
-def scanned_content_errors(data: bytes, display: str, name: str) -> list[str]:
+def scanned_content_errors(
+    data: bytes, display: str, name: str, *, oversized_blob_error: str | None = None
+) -> list[str]:
     """Scan raw bytes and ZIP members, never extracting or executing content.
 
     A recognized or .zip-named archive must be inspectable. Reject nested,
@@ -601,7 +604,9 @@ def scanned_content_errors(data: bytes, display: str, name: str) -> list[str]:
         errors.append(f"{display}: possible {label}")
     if not _looks_like_zip(data, name):
         if len(data) > MAX_SCANNED_BLOB_BYTES:
-            errors.append(f"{display}: file exceeds deterministic secret-scan limit")
+            errors.append(
+                oversized_blob_error or f"{display}: file exceeds deterministic secret-scan limit"
+            )
         return errors
     if len(data) > MAX_ARCHIVE_BYTES:
         return errors + [f"{display}: archive exceeds deterministic secret-scan limit"]
@@ -746,7 +751,7 @@ def reachable_message_errors() -> list[str]:
         scanned.add(object_id)
         try:
             size = int(run("git", "cat-file", "-s", object_id))
-            if size > MAX_SCANNED_BLOB_BYTES:
+            if size > MAX_SCANNED_MESSAGE_BYTES:
                 errors.append(
                     f"reachable Git {object_type} {object_id} exceeds "
                     "deterministic secret-scan limit"
@@ -834,13 +839,12 @@ def secret_errors() -> list[str]:
             continue
         if object_type != "blob":
             continue
+        display = f"reachable Git object {object_id} ({path})"
+        oversized_blob_error = f"{display} exceeds deterministic secret-scan limit"
         try:
             size = int(run("git", "cat-file", "-s", object_id))
             if size > MAX_ARCHIVE_BYTES:
-                errors.append(
-                    f"reachable Git object {object_id} ({path}) exceeds "
-                    "deterministic secret-scan limit"
-                )
+                errors.append(oversized_blob_error)
                 continue
             data = run("git", "cat-file", "blob", object_id)
         except subprocess.CalledProcessError as error:
@@ -856,7 +860,7 @@ def secret_errors() -> list[str]:
             )
             continue
         errors.extend(scanned_content_errors(
-            data, f"reachable Git object {object_id} ({path})", path
+            data, display, path, oversized_blob_error=oversized_blob_error,
         ))
     errors.extend(reachable_message_errors())
     return errors
