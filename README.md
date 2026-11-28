@@ -1,17 +1,25 @@
 # Core LM Benchmark
 
-## Start here
+**KV-cache compression you can verify**
 
-- **Run it yourself:** [step-by-step reproduction](docs/QUICKSTART.md), with
-  supported machines, exact source selection, output locations, and recovery.
-- **Inspect the published demo:** [v15 release and reproduction assets](https://github.com/ALLPROTO/core-lm-benchmark/releases/tag/corelm-portfolio-v15).
-  Release evidence can be inspected without installing or running the model.
-- **Contribute an independent human replication:** follow the separate
-  [attestation and recording procedure](docs/INDEPENDENT_REPLICATION.md).
-  An author/AI-assisted run does not qualify as independent human replication.
+Core LM is an open benchmark for measuring the size of a saved KV cache and
+how next-token predictions change after restoration. It runs a pinned Qwen
+model on public WikiText inputs and retains the complete cache files and
+per-token measurements for a separate verifier.
 
-This is a source-built benchmark, not a downloadable prebuilt application.
-Windows, Linux ARM, Intel Macs, and CUDA execution are not supported targets.
+- [Inspect the evidence without a GPU](docs/QUICKSTART.md#verify-the-published-qwen-archive-without-a-gpu)
+  to check the published archive without loading a model.
+- [Reproduce the Qwen run](docs/QUICKSTART.md) to rerun the public-validation
+  benchmark on Linux CPU or Apple Silicon.
+
+In the published v15 Qwen run, the saved containers occupied **18,344,733
+bytes** versus **37,650,432 bytes** for dense BF16 on the same inputs. The most
+likely next token agreed at **1,019 of 1,024 positions** after restoration.
+The [v15 release](https://github.com/ALLPROTO/core-lm-benchmark/releases/tag/corelm-portfolio-v15)
+includes the evidence archive and the full reproduction instructions.
+
+For independent human replication, follow the separate
+[attestation and recording procedure](docs/INDEPENDENT_REPLICATION.md).
 
 <!-- corelm-portfolio-presentation-v1:start -->
 ## Verified real-model demo
@@ -25,12 +33,6 @@ This presentation was recorded from SSH-signed release source [`d3782b887cc07bee
 
 [![Linux](https://github.com/ALLPROTO/core-lm-benchmark/actions/workflows/verify-linux.yml/badge.svg)](https://github.com/ALLPROTO/core-lm-benchmark/actions/workflows/verify-linux.yml)
 [![macOS](https://github.com/ALLPROTO/core-lm-benchmark/actions/workflows/verify-macos.yml/badge.svg)](https://github.com/ALLPROTO/core-lm-benchmark/actions/workflows/verify-macos.yml)
-
-Core LM Benchmark is a source-built macOS/Linux benchmark for complete,
-serialized **KV-cache compression—not model-weight compression**. It loads a
-pinned pretrained Qwen model on real registered WikiText input, creates and
-fresh-parses compressed cache containers, continues the model from the rebuilt
-cache, retains raw evidence, and verifies the result through separate code.
 
 What a reviewer can inspect:
 
@@ -66,7 +68,9 @@ contour:
 
 ## Choose your platform
 
-Clone once, then use the single dispatcher:
+Fresh model runs use a source-built Apple Silicon application or a Linux
+x86_64 CPU runtime. Clone the repository and open the dispatcher help to
+choose a path.
 
 ```sh
 git clone https://github.com/ALLPROTO/core-lm-benchmark.git
