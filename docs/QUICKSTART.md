@@ -1,11 +1,69 @@
-# Reproduce Core LM
+# Check or reproduce Core LM
 
-Core LM measures **serialized KV-cache compression**, not model-weight
-compression. Current repeatability commands use pinned Qwen on public
-WikiText validation blocks 64–71. They are not blind experiments. Do not run
-the historical holdout or beacon one-shot to reproduce the demo.
+Core LM measures **serialized KV-cache compression**. Check the published
+archive first, or repeat the pinned Qwen run on public WikiText validation
+blocks 64–71. Use the public-validation workflow below for repeatability.
+
+## Verify the published Qwen archive without a GPU
+
+Use curl and Python 3.12 with its standard library. This check reads the
+saved files and recomputes the reported byte totals and next-token metrics
+from the retained measurements. It runs without a model download or inference.
+
+The commands download the v15 archive and its release-matched verifier into a
+temporary directory. They check both SHA-256 digests before using either file.
+
+```sh
+(
+  set -eu
+  proof_dir="$(mktemp -d)"
+  release_url="https://github.com/ALLPROTO/core-lm-benchmark/releases/download/corelm-portfolio-v15"
+  source_commit="d3782b887cc07bee8074cccab79981c6d21767c6"
+  verifier_url="https://raw.githubusercontent.com/ALLPROTO/core-lm-benchmark/$source_commit/security/verify_primary_evidence.py"
+
+  curl --fail --silent --show-error --location \
+    "$release_url/corelm-portfolio-v15-demo-evidence.tar.gz" \
+    --output "$proof_dir/qwen-evidence.tar.gz"
+  curl --fail --silent --show-error --location \
+    "$verifier_url" --output "$proof_dir/verify_primary_evidence.py"
+
+  python3.12 -I -B - "$proof_dir" <<'PY'
+import hashlib
+import sys
+import tarfile
+from pathlib import Path
+
+root = Path(sys.argv[1])
+checksums = {
+    "qwen-evidence.tar.gz": "106633a5d83a62ce9d00c4c40b4f2d77d205dc96c2c6ed2b293c7b485466af9a",
+    "verify_primary_evidence.py": "1b53af07ed7a718f28907307c71e60fe86495b9a08f7e49de8c3c6f4d7d86a89",
+}
+for name, expected in checksums.items():
+    with (root / name).open("rb") as stream:
+        digest = hashlib.file_digest(stream, "sha256").hexdigest()
+    if digest != expected:
+        raise SystemExit(f"SHA-256 mismatch for {name}")
+with tarfile.open(root / "qwen-evidence.tar.gz", "r:gz") as bundle:
+    bundle.extractall(path=root, filter="data")
+PY
+
+  python3.12 -I -B "$proof_dir/verify_primary_evidence.py" "$proof_dir/run"
+  printf 'Evidence directory: %s\n' "$proof_dir/run"
+)
+```
+
+A successful check prints
+`PRIMARY EVIDENCE PASS: 192 raw containers and 1024 token decisions independently agree.`
+
+In the printed evidence directory, look in `validation-064-071.json` under
+`aggregates[0]` for `encodedFileBytes`, `denseBF16Bytes`,
+`top1Agreement`, and `deltaNLLNatPerToken`. These describe the released run.
+For the signature checks and full release workflow, see the
+[v15 release instructions](https://github.com/ALLPROTO/core-lm-benchmark/releases/download/corelm-portfolio-v15/REPRODUCE-corelm-portfolio-v15.md).
 
 ## Choose a machine
+
+The platform requirements below apply to fresh model runs.
 
 - Linux: Ubuntu 24.04 **x86_64**, at least 8 GiB available RAM and 6 GiB free
   disk. This path uses CPU, not CUDA; renting a GPU is unnecessary.
