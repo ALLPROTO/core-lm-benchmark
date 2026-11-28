@@ -3,7 +3,12 @@
 
 from __future__ import annotations
 
+import io
 import re
+import stat
+import struct
+import zipfile
+import zlib
 import subprocess
 import sys
 from pathlib import Path
@@ -12,7 +17,23 @@ import yaml
 
 
 ROOT = Path(__file__).resolve().parents[1]
-MAX_SCANNED_BLOB_BYTES = 5_000_000
+MAX_SCANNED_BLOB_BYTES = 10_000_000
+MAX_SCANNED_MESSAGE_BYTES = 5_000_000
+# Larger ZIPs are admitted only through bounded, fail-closed content inspection.
+# These limits do not relax the ordinary blob or commit-message size policy.
+MAX_ARCHIVE_BYTES = 16_000_000
+MAX_ARCHIVE_MEMBER_BYTES = 8_000_000
+MAX_ARCHIVE_EXPANDED_BYTES = 64_000_000
+MAX_ARCHIVE_MEMBERS = 256
+ZIP_END_SIGNATURE = b"PK\x05\x06"
+ZIP_START_SIGNATURES = (b"PK\x03\x04", ZIP_END_SIGNATURE, b"PK\x07\x08")
+ZIP_CENTRAL_SIGNATURE = b"PK\x01\x02"
+ZIP64_LOCATOR_SIGNATURE = b"PK\x06\x07"
+ZIP64_END_SIGNATURE = b"PK\x06\x06"
+ZIP_END_RECORD = struct.Struct("<4s4H2IH")
+ZIP_CENTRAL_HEADER = struct.Struct("<4s6H3I5H2I")
+ZIP64_LOCATOR = struct.Struct("<4sIQI")
+ZIP64_END_RECORD_MIN_BYTES = 56
 FULL_SHA = re.compile(r"^[0-9a-f]{40}$")
 ACTION = re.compile(
     r"^\s*(?:-\s+)?uses:\s+([^@\s]+)@([^\s#]+)"
@@ -457,6 +478,218 @@ def matching_secret(data: bytes) -> str | None:
     return None
 
 
+def _looks_like_zip(data: bytes, name: str) -> bool:
+    if name.lower().endswith(".zip") or data.startswith(ZIP_START_SIGNATURES):
+        return True
+
+    # A prefixed ZIP has no signature at byte zero. Look for directory
+    # evidence within the ZIP comment window before classifying an opaque file.
+    tail = max(0, len(data) - ZIP_END_RECORD.size - 0xFFFF)
+    end = data.rfind(ZIP_END_SIGNATURE, tail)
+    while end != -1:
+        if end + ZIP_END_RECORD.size <= len(data):
+            locator = end - ZIP64_LOCATOR.size
+            if locator >= 0 and data.startswith(ZIP64_LOCATOR_SIGNATURE, locator):
+                _, _, declared, _ = ZIP64_LOCATOR.unpack_from(data, locator)
+                latest = locator - ZIP64_END_RECORD_MIN_BYTES
+                # A prefix can shift the ZIP64 end record's declared position.
+                if latest >= 0 and (
+                    data.startswith(ZIP64_END_SIGNATURE, latest)
+                    or (declared <= latest and data.startswith(ZIP64_END_SIGNATURE, declared))
+                ):
+                    return True
+
+            _, _, _, _, _, size, offset, _ = ZIP_END_RECORD.unpack_from(data, end)
+            first = end - size
+            if (size >= ZIP_CENTRAL_HEADER.size and offset <= first
+                    and data.startswith(ZIP_CENTRAL_SIGNATURE, first)):
+                entry = ZIP_CENTRAL_HEADER.unpack_from(data, first)
+                if first + ZIP_CENTRAL_HEADER.size + sum(entry[10:13]) <= end:
+                    return True
+        end = data.rfind(ZIP_END_SIGNATURE, tail, end)
+    return False
+
+
+def _zip_directory(data: bytes) -> tuple[int, list[int]]:
+    """Bound the actual central directory before ZipFile creates ZipInfo objects."""
+    end = len(data) - ZIP_END_RECORD.size
+    if end < 0:
+        raise ValueError("missing ZIP end record")
+    signature, disk, start_disk, disk_count, count, size, offset, comment = (
+        ZIP_END_RECORD.unpack_from(data, end)
+    )
+    locator = end - ZIP64_LOCATOR.size
+    # ZipFile can substitute ZIP64 offsets for the classic directory fields.
+    if (signature != ZIP_END_SIGNATURE or disk or start_disk or comment
+            or disk_count != count or offset + size != end
+            or (locator >= 0 and data.startswith(ZIP64_LOCATOR_SIGNATURE, locator))):
+        raise ValueError("unsupported or incomplete ZIP directory")
+
+    positions = []
+    position = offset
+    while position < end:
+        if len(positions) == MAX_ARCHIVE_MEMBERS:
+            raise ValueError("too many archive members")
+        if position + ZIP_CENTRAL_HEADER.size > end:
+            raise ValueError("truncated ZIP directory")
+        entry = ZIP_CENTRAL_HEADER.unpack_from(data, position)
+        if entry[0] != ZIP_CENTRAL_SIGNATURE:
+            raise ValueError("invalid ZIP directory entry")
+        positions.append(position)
+        position += ZIP_CENTRAL_HEADER.size + sum(entry[10:13])
+    if position != end or len(positions) != count:
+        raise ValueError("inconsistent ZIP directory size or entry count")
+    return offset, positions
+
+
+def _zip_payloads(
+    data: bytes, members: list[zipfile.ZipInfo], offset: int, positions: list[int]
+) -> dict[str, bytes]:
+    """Validate complete classic-ZIP coverage, rejecting overlays and ambiguity.
+
+    Deliberately support only stored/deflated, single-disk, no-descriptor ZIPs
+    without comments/extra fields. The frozen prepared package uses this subset.
+    ZIP64 and other formats fail closed, rather than receiving partial scans.
+    """
+    local = 0
+    payloads: dict[str, bytes] = {}
+    # Pair in directory order, then check coverage in local header order.
+    entries = sorted(
+        zip(members, positions, strict=True),
+        key=lambda entry: entry[0].header_offset,
+    )
+    for member, position in entries:
+        c = ZIP_CENTRAL_HEADER.unpack_from(data, position)
+        flags, method = c[3], c[4]
+        # In addition to UTF-8, DEFLATE permits compression options in bits 1 and 2.
+        allowed_flags = 0x806 if method == zipfile.ZIP_DEFLATED else 0x800
+        if (flags & ~allowed_flags
+                or method not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED)
+                or c[11] or c[12] or c[13] or c[16] != local
+                or member.header_offset != local):
+            raise ValueError("unsupported ZIP features or noncontiguous entries")
+        name_start = position + ZIP_CENTRAL_HEADER.size
+        name_end = name_start + c[10]
+        if local + 30 > offset:
+            raise ValueError("truncated ZIP header")
+        central_name = data[name_start:name_end]
+        h = struct.unpack("<4s5H3I2H", data[local:local + 30])
+        if (h[0] != b"PK\x03\x04" or h[1:9] != (c[2], c[3], c[4], c[5], c[6], c[7], c[8], c[9])
+                or h[9] != c[10] or h[10]):
+            raise ValueError("inconsistent ZIP local header")
+        begin = local + 30 + h[9]
+        finish = begin + c[8]
+        if (finish > offset or data[local + 30:begin] != central_name
+                or c[8] != member.compress_size or c[9] != member.file_size):
+            raise ValueError("inconsistent ZIP data extent")
+        payloads[member.filename] = data[begin:finish]
+        local = finish
+    if local != offset:
+        raise ValueError("uninspected ZIP prefix, gap, overlay, or trailing data")
+    return payloads
+
+
+def scanned_content_errors(
+    data: bytes, display: str, name: str, *, oversized_blob_error: str | None = None
+) -> list[str]:
+    """Scan raw bytes and ZIP members, never extracting or executing content.
+
+    A recognized or .zip-named archive must be inspectable. Reject nested,
+    encrypted, ambiguous, nonregular, and oversized members rather than skipping
+    them. Streaming reads enforce the real expanded bound and validate CRCs.
+    """
+    errors: list[str] = []
+    label = matching_secret(data)
+    if label is not None:
+        errors.append(f"{display}: possible {label}")
+    if not _looks_like_zip(data, name):
+        if len(data) > MAX_SCANNED_BLOB_BYTES:
+            errors.append(
+                oversized_blob_error or f"{display}: file exceeds deterministic secret-scan limit"
+            )
+        return errors
+    if len(data) > MAX_ARCHIVE_BYTES:
+        return errors + [f"{display}: archive exceeds deterministic secret-scan limit"]
+    try:
+        offset, positions = _zip_directory(data)
+        with zipfile.ZipFile(io.BytesIO(data)) as z:
+            members = z.infolist()
+            if sum(m.file_size for m in members) > MAX_ARCHIVE_EXPANDED_BYTES:
+                raise ValueError("archive expanded size exceeds limit")
+            compressed_payloads = _zip_payloads(data, members, offset, positions)
+            names: set[str] = set()
+            total = 0
+            for member in members:
+                original = member.orig_filename
+                normalized = member.filename.rstrip("/")
+                if (
+                    not normalized or original != member.filename
+                    or normalized.startswith("/") or "\\" in normalized
+                    or any(part in ("", ".", "..") for part in normalized.split("/"))
+                    or re.match(r"^[A-Za-z]:", normalized)
+                    or normalized in names
+                ):
+                    raise ValueError("unsafe or duplicate archive member name")
+                names.add(normalized)
+                mode = member.external_attr >> 16
+                kind = stat.S_IFMT(mode)
+                if kind not in (0, stat.S_IFREG, stat.S_IFDIR):
+                    raise ValueError("nonregular archive member")
+                if member.flag_bits & 1:
+                    raise ValueError("encrypted archive member")
+                if member.file_size > MAX_ARCHIVE_MEMBER_BYTES:
+                    raise ValueError("archive member exceeds expanded size limit")
+                if member.is_dir():
+                    if member.file_size:
+                        raise ValueError("archive directory has content")
+                if kind == stat.S_IFDIR and not member.is_dir():
+                    raise ValueError("ambiguous archive member type")
+                with z.open(member) as source:
+                    payload = source.read(MAX_ARCHIVE_MEMBER_BYTES + 1)
+                    if len(payload) > MAX_ARCHIVE_MEMBER_BYTES:
+                        raise ValueError("actual archive member size exceeds limit")
+                    if source.read(1):
+                        raise ValueError("actual archive member size exceeds limit")
+                if len(payload) != member.file_size:
+                    raise ValueError("archive member size mismatch")
+                if member.compress_type == zipfile.ZIP_STORED:
+                    if (member.compress_size != member.file_size
+                            or compressed_payloads[member.filename] != payload):
+                        raise ValueError("incomplete or overlaid stored payload")
+                if member.compress_type == zipfile.ZIP_DEFLATED:
+                    decoder = zlib.decompressobj(-15)
+                    checked = decoder.decompress(compressed_payloads[member.filename], MAX_ARCHIVE_MEMBER_BYTES + 1)
+                    if (not decoder.eof or decoder.unused_data or decoder.unconsumed_tail
+                            or checked != payload):
+                        raise ValueError("incomplete or overlaid deflate stream")
+                total += len(payload)
+                if total > MAX_ARCHIVE_EXPANDED_BYTES:
+                    raise ValueError("actual archive expanded size exceeds limit")
+                nested = (
+                    _looks_like_zip(payload, normalized)
+                    or normalized.lower().endswith(
+                        (".tar", ".gz", ".bz2", ".xz", ".7z", ".rar", ".zst", ".zstd", ".tzst")
+                    )
+                    or payload.startswith(
+                        (b"\x1f\x8b", b"BZh", b"\xfd7zXZ\x00", b"7z\xbc\xaf\x27\x1c",
+                         b"Rar!", b"\x28\xb5\x2f\xfd")
+                    )
+                    # Zstandard streams can begin with a skippable frame.
+                    or (payload[1:4] == b"\x2a\x4d\x18" and 0x50 <= payload[0] <= 0x5F)
+                    or payload[257:262] == b"ustar"
+                )
+                if nested:
+                    raise ValueError("nested archive is not permitted")
+                label = matching_secret(payload)
+                if label is not None:
+                    # Never echo secret values into CI logs.
+                    errors.append(f"{display}: archive member contains possible {label}")
+    except (OSError, ValueError, RuntimeError, NotImplementedError,
+            zipfile.BadZipFile, zlib.error, struct.error, EOFError) as error:
+        errors.append(f"{display}: archive inspection failed ({type(error).__name__}); malformed, unsupported, ambiguous, or over-limit ZIP")
+    return errors
+
+
 def reachable_message_errors() -> list[str]:
     """Scan every reachable commit and directly referenced annotated tag."""
 
@@ -518,7 +751,7 @@ def reachable_message_errors() -> list[str]:
         scanned.add(object_id)
         try:
             size = int(run("git", "cat-file", "-s", object_id))
-            if size > MAX_SCANNED_BLOB_BYTES:
+            if size > MAX_SCANNED_MESSAGE_BYTES:
                 errors.append(
                     f"reachable Git {object_type} {object_id} exceeds "
                     "deterministic secret-scan limit"
@@ -557,7 +790,7 @@ def secret_errors() -> list[str]:
             continue
         path = ROOT / relative
         try:
-            if path.stat().st_size > MAX_SCANNED_BLOB_BYTES:
+            if path.stat().st_size > MAX_ARCHIVE_BYTES:
                 errors.append(
                     f"{relative}: file exceeds deterministic secret-scan limit"
                 )
@@ -566,9 +799,7 @@ def secret_errors() -> list[str]:
         except OSError as error:
             errors.append(f"cannot scan {relative}: {error}")
             continue
-        label = matching_secret(data)
-        if label is not None:
-            errors.append(f"{relative}: possible {label}")
+        errors.extend(scanned_content_errors(data, relative, relative))
 
     objects = (
         run(
@@ -608,13 +839,12 @@ def secret_errors() -> list[str]:
             continue
         if object_type != "blob":
             continue
+        display = f"reachable Git object {object_id} ({path})"
+        oversized_blob_error = f"{display} exceeds deterministic secret-scan limit"
         try:
             size = int(run("git", "cat-file", "-s", object_id))
-            if size > MAX_SCANNED_BLOB_BYTES:
-                errors.append(
-                    f"reachable Git object {object_id} ({path}) exceeds "
-                    "deterministic secret-scan limit"
-                )
+            if size > MAX_ARCHIVE_BYTES:
+                errors.append(oversized_blob_error)
                 continue
             data = run("git", "cat-file", "blob", object_id)
         except subprocess.CalledProcessError as error:
@@ -629,11 +859,9 @@ def secret_errors() -> list[str]:
                 "invalid object size"
             )
             continue
-        label = matching_secret(data)
-        if label is not None:
-            errors.append(
-                f"reachable Git object {object_id} ({path}): possible {label}"
-            )
+        errors.extend(scanned_content_errors(
+            data, display, path, oversized_blob_error=oversized_blob_error,
+        ))
     errors.extend(reachable_message_errors())
     return errors
 

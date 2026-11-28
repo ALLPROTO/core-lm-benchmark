@@ -10,6 +10,7 @@ from security.verify_supply_chain import (
     dependabot_text_errors,
     matching_secret,
     reachable_message_errors,
+    secret_errors,
     workflow_text_errors,
 )
 
@@ -37,6 +38,52 @@ class SupplyChainPolicyTests(unittest.TestCase):
             b"AAAAC3NzaC1lZDI1NTE5AAAAIKpsQwHhryVsgGIgNON9uTJzu4/Il5pj1vTFK7LCZuaB "
             b"Ivan Tyshchenko core-lm-cross-model-v4 signing\n",
         )
+
+    def test_large_files_and_history_blobs_are_scanned_up_to_the_limit(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            repository = Path(temporary)
+            subprocess.run(("git", "init", "-q"), cwd=repository, check=True)
+            limit = 10_000_000
+            token = b"gh" + b"p_" + (b"A" * 30)
+            (repository / "clean.bin").write_bytes(b"\0" * limit)
+            (repository / "secret.bin").write_bytes(
+                b"\0" * (limit - len(token)) + token
+            )
+            (repository / "oversized.bin").write_bytes(b"\0" * (limit + 1))
+            subprocess.run(("git", "add", "."), cwd=repository, check=True)
+            subprocess.run(
+                (
+                    "git", "-c", "user.name=Unit Test",
+                    "-c", "user.email=unit@example.invalid",
+                    "commit", "-q", "--no-gpg-sign", "-m", "blob fixtures",
+                ),
+                cwd=repository,
+                check=True,
+            )
+            with mock.patch.object(supply_chain, "ROOT", repository):
+                errors = secret_errors()
+            self.assertEqual(len(errors), 4, errors)
+            self.assertIn("secret.bin: possible GitHub token", errors)
+            self.assertIn(
+                "oversized.bin: file exceeds deterministic secret-scan limit",
+                errors,
+            )
+            self.assertTrue(
+                any(
+                    error.endswith("(secret.bin): possible GitHub token")
+                    for error in errors
+                ),
+                errors,
+            )
+            self.assertTrue(
+                any(
+                    error.endswith(
+                        "(oversized.bin) exceeds deterministic secret-scan limit"
+                    )
+                    for error in errors
+                ),
+                errors,
+            )
 
     def test_reachable_commit_and_annotated_tag_messages_are_scanned(self):
         with tempfile.TemporaryDirectory() as temporary:
