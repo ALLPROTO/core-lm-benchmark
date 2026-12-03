@@ -1,21 +1,35 @@
 # Linux real-Qwen regression
 
-Linux provides a command-line CPU build, not the macOS SwiftUI application.
-It creates an isolated hash-locked Python runtime, verifies the pinned Qwen and
-WikiText bytes, executes public validation blocks 64-71, retains the raw cache
-containers and token decisions, and independently verifies them.
+## Run your first benchmark
 
-Requirements: Ubuntu 24.04 x86_64, 8 GiB available memory, and 6 GiB free disk
-space. A pinned owner-local Python 3.12.13 bootstrap is included.
+Use Ubuntu 24.04 on x86_64 with 8 GiB available memory and 6 GiB free disk
+space. Run this command from the root of a clean Git clone.
 
-## Run in a fresh clone
+```sh
+./corelm start
+```
+
+Setup installs the pinned Python 3.12.13 and builds an isolated, hash-locked
+runtime. The benchmark runs Qwen on the CPU using public WikiText validation
+blocks 64–71. A separate verifier checks the saved cache containers and token
+decisions.
+
+The runner prints the full path to a new directory under
+`~/.cache/corelm/linux/runs/`. Open its `run-manifest.json` for the
+compression ratio, top-1 agreement, change in NLL and metric verdict.
+`verification.txt` records the independent check.
+[Быстрый старт на русском](../../docs/START_RU.md).
+
+## Run individual stages
 
 ```sh
 ./corelm linux bootstrap
 ./corelm linux doctor
-./corelm linux build
 ./corelm linux run
 ```
+
+The run command builds or verifies the runtime before executing the model.
+To prepare the runtime separately, use `./corelm linux build`.
 
 The bootstrap downloads the immutable Astral `python-build-standalone`
 CPython 3.12.13+20260718 x86_64 Linux archive and requires SHA-256

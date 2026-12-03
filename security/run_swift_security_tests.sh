@@ -47,6 +47,11 @@ if [ -d "$TESTING_FRAMEWORKS/Testing.framework" ]; then
         -Xswiftc -F
         -Xswiftc "$TESTING_FRAMEWORKS"
     )
+    # Standalone Command Line Tools can ship Swift Testing's macros separately.
+    testing_macros="$SELECTED_DEVELOPER_DIR/usr/lib/swift/host/plugins/testing/libTestingMacros.dylib"
+    if [ -f "$testing_macros" ]; then
+        SWIFT_TEST_FLAGS+=(-Xswiftc -load-plugin-library -Xswiftc "$testing_macros")
+    fi
 else
     printf 'Using toolchain-provided Swift Testing integration from: %s\n' \
         "$SELECTED_DEVELOPER_DIR"

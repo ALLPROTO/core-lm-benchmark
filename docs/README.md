@@ -7,7 +7,8 @@ additional product versions.
 
 ## Build and run
 
-- [Start here](QUICKSTART.md) — source selection, prerequisites, commands, and results.
+- [First run in your browser](../README.md#run-your-first-benchmark-in-a-browser) · [Инструкция на русском](START_RU.md)
+- [Local quickstart](QUICKSTART.md) — prerequisites, commands and results.
 
 - [macOS application](../platforms/macos/README.md) — quick start for the
   native SwiftUI/MPS proof.

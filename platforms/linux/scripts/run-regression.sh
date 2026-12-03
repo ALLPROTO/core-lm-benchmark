@@ -171,4 +171,6 @@ print(json.dumps(manifest, sort_keys=True, indent=2))
 PY
 
 (cd "$RUN_DIR" && sha256sum -c SHA256SUMS)
+"$runtime_python" -I -B "$PROJECT_DIR/scripts/summarize-qwen-run.py" "$RUN_DIR" --terminal
+printf 'Result file / Файл результата  %s/validation-064-071.json\n' "$RUN_DIR"
 printf 'LINUX REAL-QWEN REGRESSION PASS: %s\n' "$RUN_DIR"

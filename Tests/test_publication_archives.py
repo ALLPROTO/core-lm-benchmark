@@ -1200,6 +1200,8 @@ class PublicationArchiveTests(unittest.TestCase):
                     entry["path"] for entry in archive_provenance["files"]
                 }
                 self.assertIn("docs/QUICKSTART.md", archived_source_paths)
+                self.assertIn("docs/START_RU.md", archived_source_paths)
+                self.assertIn("scripts/summarize-qwen-run.py", archived_source_paths)
                 self.assertIn("security/build_macos_runtime.py", archived_source_paths)
                 self.assertIn("Tests/test_macos_runtime_install.py", archived_source_paths)
                 quickstart = bundle.extractfile(f"{prefix}/docs/QUICKSTART.md")

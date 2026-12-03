@@ -578,6 +578,7 @@ def build_reproducibility(
             "requirements.lock",
             "requirements.txt",
             "scripts/verify-python.sh",
+            "scripts/summarize-qwen-run.py",
         ]
         for relative in files:
             source = ROOT / relative
@@ -663,6 +664,7 @@ def build_reproducibility(
             "docs/DEPENDENCY_MAINTENANCE.md",
             "docs/PORTFOLIO_READINESS.md",
             "docs/QUICKSTART.md",
+            "docs/START_RU.md",
             "docs/README.md",
             "docs/RESULTS.md",
             "docs/SYSTEM_DEMO.md",

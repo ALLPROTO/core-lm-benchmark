@@ -427,6 +427,11 @@ case "$metric_verdict" in
     *) fail "verified metric verdict is malformed" ;;
 esac
 
+run_clean "$RUNTIME_DIR/bin/python" -I -B "$PROJECT_DIR/scripts/summarize-qwen-run.py" \
+    "$run_directory" --terminal --macos-verdict "$metric_verdict"
+# Give Finder an exact path without printing the user's home directory.
+printf 'Result file / Файл результата  ~/%s/validation-064-071.json\n' "${run_directory#"$HOME/"}"
+
 (
     umask 077
     set -C
