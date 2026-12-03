@@ -1,26 +1,45 @@
 # macOS application
 
-The macOS target is the native SwiftUI application. It builds locally from
-source, packages the pinned real-Qwen worker, applies an ad-hoc signature, and
-runs on Apple MPS. No Apple developer account, paid certificate, Developer ID,
-or notarization is required.
+## Run your first benchmark
 
-Requirements: Apple Silicon, macOS 14 or newer, Swift 6 or newer, Python
-3.12.13, 8 GB unified memory, and 6 GiB free disk space.
+Use an Apple Silicon Mac with macOS 14 or newer, Swift 6 or newer, 8 GB
+unified memory, 6 GiB free disk space, and a signed-in desktop session.
+Run this command from the root of a clean Git clone.
 
 ```sh
+./corelm start
+```
+
+Setup installs the pinned Python 3.12.13 and builds the native SwiftUI
+application, `dist/CoreLMBenchmark.app`, with a local ad-hoc signature.
+The app runs Qwen on Apple MPS using public WikiText validation blocks 64–71.
+A separate verifier checks the saved cache and replays the model. The local
+build works without an Apple developer account, paid certificate, or notarization.
+
+Find the new run under
+`~/Library/Application Support/CoreLMBenchmark/real-llm-results/`.
+Its `validation-064-071.json` contains the compression ratio, top-1
+agreement and change in NLL. The `proof-reports/` folder holds the
+verification reports. [Быстрый старт на русском](../../docs/START_RU.md).
+
+## Run individual stages
+
+You can run setup, diagnostics and the proof separately.
+
+```sh
+./corelm macos bootstrap
 ./corelm macos doctor
 ./corelm macos proof
 ```
 
-Useful separate stages:
+Use these commands to build and open the application manually after setup.
 
 ```sh
-./corelm macos bootstrap
 ./corelm macos build
 open dist/CoreLMBenchmark.app
-./corelm macos prepare-offline
 ```
+
+Use `./corelm macos prepare-offline` to prepare assets for offline use.
 
 Launch the source-only Operator Control Center when manual buttons and a
 visual, full-system walkthrough are useful:

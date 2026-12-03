@@ -1,8 +1,10 @@
 # Check or reproduce Core LM
 
-Core LM measures **serialized KV-cache compression**. Check the published
-archive first, or repeat the pinned Qwen run on public WikiText validation
-blocks 64–71. Use the public-validation workflow below for repeatability.
+For your first run, follow the [four browser steps](../README.md#run-your-first-benchmark-in-a-browser)
+or the [Russian instructions](START_RU.md). GitHub supplies the computer.
+To run on your own hardware, [check the prerequisites](#choose-a-machine),
+clone the repository and type `./corelm start` in its directory. This uses
+pinned Qwen and public WikiText validation blocks 64–71.
 
 ## Verify the published Qwen archive without a GPU
 
@@ -124,12 +126,11 @@ instead. An AI-assisted run cannot satisfy that human independence requirement.
 
 ## Linux: build, run, inspect
 
-From the clean clone, run each command only after the preceding one succeeds:
+Run `./corelm start` from the clean clone. For manual operation, these are the underlying steps:
 
 ```sh
 ./corelm linux bootstrap
 ./corelm linux doctor
-./corelm linux build
 ./corelm linux run
 ```
 

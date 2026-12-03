@@ -1,5 +1,10 @@
 import hashlib
 import json
+import os
+import platform
+import shutil
+import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -120,6 +125,112 @@ class PlatformBoundaryTests(unittest.TestCase):
         content = payload.read_bytes()
         self.assertEqual(len(content), entry["bytes"])
         self.assertEqual(hashlib.sha256(content).hexdigest(), entry["sha256"])
+
+
+class GuidedStartTests(unittest.TestCase):
+    def command(self, launcher, *args, **env):
+        return subprocess.run(
+            [str(launcher), "start", *args], env=dict(os.environ, **env),
+            capture_output=True, text=True, timeout=15, check=False,
+        )
+
+    def test_help_and_invalid_arguments_do_not_require_a_checkout_or_runtime(self):
+        with tempfile.TemporaryDirectory() as temp:
+            launcher = Path(temp) / "corelm"
+            shutil.copy2(ROOT / "corelm", launcher)
+            for locale, label in (("ru_RU.UTF-8", "восстановления"), ("C", "next-token")):
+                result = self.command(launcher, "--help", LC_ALL=locale)
+                self.assertEqual(result.returncode, 0)
+                self.assertIn(label, result.stdout)
+                self.assertIn("8 ", result.stdout)
+                self.assertIn("github.com/ALLPROTO/core-lm-benchmark", result.stdout)
+            self.assertIn("next-token", self.command(launcher, "--lang", "en", "-h", LC_ALL="ru_RU.UTF-8").stdout)
+            for args in (("--lang",), ("--lang", "xx"), ("--skip-memory-check",)):
+                self.assertEqual(self.command(launcher, *args).returncode, 2)
+
+    def test_platform_dispatch_and_failures(self):
+        # Isolated protocol controls only. Stub child commands write a call log
+        # outside the checkout, never benchmark measurements or evidence files.
+        host = (platform.system(), platform.machine())
+        if host == ("Darwin", "arm64"):
+            target = "macos"
+            final = "run-proof"
+            override = "CORELM_BOOTSTRAP_PYTHON"
+        elif host == ("Linux", "x86_64") and platform.freedesktop_os_release().get("VERSION_ID") == "24.04" and platform.freedesktop_os_release().get("ID") == "ubuntu":
+            target = "linux"
+            final = "run-regression"
+            override = "CORELM_LINUX_PYTHON"
+        else:
+            result = self.command(ROOT / "corelm", "--lang", "en")
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("GitHub Actions", result.stderr)
+            return
+        with tempfile.TemporaryDirectory() as temp:
+            base = Path(temp).resolve()
+            repo = base / "source with spaces"
+            children = repo / "platforms" / target / "scripts"
+            children.mkdir(parents=True)
+            launcher = repo / "corelm"
+            shutil.copy2(ROOT / "corelm", launcher)
+            for name in ("bootstrap-python", "doctor", final):
+                child = children / (name + ".sh")
+                child.write_text(
+                    '#!/bin/sh\nprintf "%s\\n" "' + name + '" >>"$CALL_LOG"\n'
+                    'if [ "${FAIL_STEP:-}" = "' + name + '" ]; then exit 19; fi\n',
+                    encoding="utf-8",
+                )
+                child.chmod(0o755)
+            git = ["/usr/bin/git", "-C", str(repo)]
+            args = ["--lang", "en"]
+            log = base / "calls"
+            env = {"CALL_LOG": str(log)}
+            invalid = self.command(launcher, *args, **env)
+            self.assertIn("git clone ", invalid.stderr)
+            self.assertFalse(log.exists())
+            if target == "macos":
+                from security.generate_build_provenance import (
+                    build_source_archive_manifest, canonical_json_bytes,
+                )
+                (repo / "security").mkdir()
+                for source in ("generate_build_provenance.py", "verify_git_checkout.py"):
+                    shutil.copy2(ROOT / "security" / source, repo / "security" / source)
+                manifest = repo / "SOURCE_ARCHIVE_PROVENANCE.json"
+                manifest.write_bytes(canonical_json_bytes(build_source_archive_manifest(
+                    repo, commit="1" * 40, tree="2" * 40,
+                    remote="https://github.com/ALLPROTO/core-lm-benchmark.git",
+                    exact_tag=None, dirty=False, output=manifest,
+                )))
+                restored = self.command(launcher, *args, **env)
+                self.assertEqual(restored.returncode, 0, restored.stderr)
+                log.unlink()
+                (repo / "extra-note").touch()
+                damaged = self.command(launcher, *args, **env)
+                self.assertNotEqual(damaged.returncode, 0)
+                self.assertIn("source verification failed", damaged.stderr)
+                self.assertFalse(log.exists())
+                (repo / "extra-note").unlink()
+                manifest.unlink()
+            subprocess.run(git + ["init", "-q"], check=True)
+            subprocess.run(git + ["add", "."], check=True)
+            subprocess.run(git + ["-c", "user.name=Unit Test", "-c", "user.email=unit@example.invalid",
+                                  "-c", "commit.gpgsign=false", "commit", "-qm", "test fixture"], check=True)
+            extra = repo / "notes.txt"
+            extra.write_text("unchanged", encoding="utf-8")
+            dirty = self.command(launcher, *args, **env)
+            self.assertNotEqual(dirty.returncode, 0)
+            self.assertIn("git status", dirty.stderr)
+            self.assertEqual(extra.read_text(), "unchanged")
+            self.assertFalse(log.exists())
+            extra.unlink()
+            passed = self.command(launcher, *args, **env)
+            self.assertEqual(passed.returncode, 0, passed.stderr)
+            bootstrap = [] if override in os.environ else ["bootstrap-python"]
+            self.assertEqual(log.read_text().splitlines(), bootstrap + ["doctor", final])
+            log.unlink()
+            failed = self.command(launcher, *args, **env, **{override: "/example/runtime"}, FAIL_STEP="doctor")
+            self.assertEqual(failed.returncode, 19, failed.stderr)
+            self.assertIn(f"./corelm {target} doctor", failed.stderr)
+            self.assertEqual(log.read_text().splitlines(), ["doctor"])
 
 
 if __name__ == "__main__":

@@ -83,8 +83,181 @@ strict_portfolio_python_bootstrap() {
     }
 }
 
+# Beginner entry point. All model execution stays in the registered platform scripts.
+start_say() {
+    if [ "$start_lang" = ru ]; then printf '%s\n' "$2"; else printf '%s\n' "$1"; fi
+}
+
+start_actions() {
+    start_say 'To run Qwen in your browser through GitHub Actions, follow this walkthrough.' \
+        'Чтобы запустить Qwen через GitHub Actions в браузере, следуйте инструкции.'
+    start_say 'https://github.com/ALLPROTO/core-lm-benchmark#run-your-first-benchmark-in-a-browser' \
+        'https://github.com/ALLPROTO/core-lm-benchmark/blob/main/docs/START_RU.md'
+}
+
+start_help() {
+    start_say 'Run the real Qwen benchmark on this computer' 'Запуск бенчмарка с настоящей моделью Qwen на этом компьютере'
+    printf '%s\n' '  ./corelm start [--lang ru|en]' '  ./corelm start --help'
+    start_say 'Measures the saved cache size and how often the next-token prediction stays the same after restoring it.' \
+        'Вы узнаете размер сохранённого кэша и как часто после его восстановления модель выбирает тот же следующий токен.'
+    start_say 'Use a clean Git clone or, on macOS, the release source bundle with its provenance manifest. First use needs internet access to install the pinned Python, dependencies and model.' \
+        'Используйте чистую копию из Git или, на macOS, архив исходников релиза с манифестом. Для первого прогона потребуется интернет, чтобы получить закреплённые версии Python, зависимостей и модели.'
+    start_say 'On Linux use Ubuntu 24.04 on x86_64 with 8 GiB of available RAM, 6 GiB free disk. Runs on CPU.' \
+        'Для Linux нужны Ubuntu 24.04 на x86_64, 8 ГиБ доступной памяти и 6 ГиБ свободного места. Прогон работает на CPU.'
+    start_say 'On Mac use Apple Silicon, macOS 14+, Swift 6+, 8 GiB unified memory and 6 GiB free disk. Use Terminal in your signed-in desktop session.' \
+        'Для Mac нужны Apple Silicon, macOS 14+, Swift 6+, 8 ГиБ объединённой памяти и 6 ГиБ свободного места. Запускайте из Терминала в своём сеансе macOS.'
+    start_actions
+}
+
+start_clone_hint() {
+    start_say 'Keep your current files. In another directory, make a clean Git clone with these commands.' \
+        'Сохраните текущие файлы. В другом каталоге выполните эти команды для запуска из чистой копии.'
+    printf '%s\n' '  git clone https://github.com/ALLPROTO/core-lm-benchmark.git' \
+        '  cd core-lm-benchmark' "  ./corelm start --lang $start_lang"
+}
+
+start_step() {
+    # Never pipe the runner through a formatter: its logs and exit code belong to the user.
+    printf '\n[%s/3] %s\n' "$1" "$2"
+    if "$PROJECT_DIR/corelm" "$start_platform" "$3"; then
+        return 0
+    else
+        step_status=$?
+        start_say "Stopped at step $1. Read the error above. Retry this step with the following command." \
+            "Остановка на шаге $1. Причина указана выше. Эту команду можно выполнить отдельно для проверки." >&2
+        printf '  ./corelm %s %s\n' "$start_platform" "$3" >&2
+        start_say 'Keep any logs. For setup and troubleshooting, see docs/QUICKSTART.md.' \
+            'Сохраните логи. Инструкции по запуску есть в docs/START_RU.md.' >&2
+        return "$step_status"
+    fi
+}
+
+start_benchmark() {
+    case "${LC_ALL:-${LC_MESSAGES:-${LANG:-en}}}" in ru|ru[_.@-]*) start_lang=ru ;; *) start_lang=en ;; esac
+    start_show_help=no
+    while [ "$#" -gt 0 ]; do
+        case "$1" in
+            -h|--help) start_show_help=yes ;;
+            --lang)
+                case "${2:-}" in
+                    ru|en) start_lang=$2; shift ;;
+                    *) start_say 'Use --lang ru or --lang en.' 'Укажите --lang ru или --lang en.' >&2; return 2 ;;
+                esac ;;
+            *) start_say "Unknown start option '$1'. Run ./corelm start --help." \
+                    "Неизвестный параметр «$1». Запустите ./corelm start --help." >&2; return 2 ;;
+        esac
+        shift
+    done
+    if [ "$start_show_help" = yes ]; then start_help; return 0; fi
+
+    host=$(/usr/bin/uname -s)-$(/usr/bin/uname -m)
+    start_phase=
+    case "$host" in
+        Darwin-arm64)
+            start_platform=macos; start_phase=proof
+            start_say 'Apple Silicon detected. This run uses the Mac GPU (MPS).' \
+                'Обнаружен Mac с Apple Silicon. Для прогона используется GPU этого Mac (MPS).'
+            version=$(/usr/bin/sw_vers -productVersion); major=${version%%.*}
+            case "$major" in ''|*[!0-9]*) major=0 ;; esac
+            if [ "$major" -lt 14 ]; then start_phase=; fi
+            if [ -n "$start_phase" ] && ! /usr/bin/xcode-select -p >/dev/null 2>&1; then
+                start_say 'Install the Apple Command Line Tools with xcode-select --install, then rerun ./corelm start.' \
+                    'Для установки инструментов Apple выполните xcode-select --install, затем повторите ./corelm start.' >&2
+                return 1
+            fi
+            start_override=${CORELM_BOOTSTRAP_PYTHON+x} ;;
+        Linux-x86_64)
+            start_platform=linux; start_phase=run
+            if ! grep -Eq '^ID="?ubuntu"?$' /etc/os-release 2>/dev/null ||
+               ! grep -Eq '^VERSION_ID="?24\.04"?$' /etc/os-release 2>/dev/null; then
+                start_phase=
+            else
+                start_say 'Ubuntu 24.04 x86_64 detected. This run uses the CPU and needs no GPU.' \
+                    'Обнаружена Ubuntu 24.04 x86_64. Прогон работает на CPU, GPU не требуется.'
+            fi
+            start_override=${CORELM_LINUX_PYTHON+x} ;;
+    esac
+    if [ -z "$start_phase" ]; then
+        start_say "Unsupported host ($host). Use Ubuntu 24.04 x86_64 or an Apple Silicon Mac with macOS 14+." \
+            "Эта система ($host) не поддерживается. Нужна Ubuntu 24.04 x86_64 или Mac с Apple Silicon и macOS 14+." >&2
+        start_actions >&2; return 1
+    fi
+    if [ ! -x /usr/bin/git ]; then
+        start_say 'Install Git first.' 'Сначала установите Git.' >&2
+        start_clone_hint >&2; return 1
+    fi
+    if git_root=$(strict_portfolio_git rev-parse --show-toplevel 2>/dev/null) && [ "$git_root" = "$PROJECT_DIR" ]; then
+        if ! status=$(strict_portfolio_git status --porcelain=v1 --untracked-files=all --ignore-submodules=none) || [ -n "$status" ]; then
+            start_say 'The source must be clean so the result identifies exactly what ran. Check git status.' \
+                'Нужна чистая копия, чтобы результат однозначно указывал исходный код. Проверьте git status.' >&2
+            start_clone_hint >&2; return 1
+        fi
+    elif [ "$start_platform" = macos ] && [ -z "$git_root" ]; then
+        # The Mac build has a second source-identity path for official reproduction archives.
+        # Check it before downloading dependencies using the same parser as the build.
+        manifest=${CORELM_SOURCE_ARCHIVE_MANIFEST:-SOURCE_ARCHIVE_PROVENANCE.json}
+        case "$manifest" in /*) ;; *) manifest=$PROJECT_DIR/$manifest ;; esac
+        if [ ! -f "$manifest" ] || [ -L "$manifest" ]; then
+            start_say 'The source ZIP has no release provenance manifest. Use a Git clone or the release reproduction bundle.' \
+                'В ZIP исходников нет манифеста релиза. Используйте копию из Git или архив для воспроизведения из релиза.' >&2
+            start_clone_hint >&2; return 1
+        fi
+        if ! /usr/bin/python3 -I -B - "$PROJECT_DIR" "$manifest" <<'PY_ARCHIVE'
+from pathlib import Path
+import sys
+sys.path.insert(0, sys.argv[1])
+from security.generate_build_provenance import inspect_source_archive
+
+try:
+    if inspect_source_archive(Path(sys.argv[1]), Path(sys.argv[2]))["dirty"]:
+        raise ValueError("archive contents do not match a clean source")
+except (OSError, ValueError) as error:
+    raise SystemExit(str(error))
+PY_ARCHIVE
+        then
+            start_say 'Release source verification failed. Extract the complete, unchanged reproduction bundle and retry.' \
+                'Проверка архива релиза не прошла. Распакуйте заново полный архив для воспроизведения и повторите запуск.' >&2
+            return 1
+        fi
+    else
+        start_say 'Use a Git clone at the project root. A GitHub source ZIP has no commit history.' \
+            'Нужна копия из Git в корне проекта. В обычном ZIP с GitHub нет истории коммитов.' >&2
+        start_clone_hint >&2; return 1
+    fi
+
+    start_say 'Qwen will read eight public WikiText blocks. First use downloads the model and tools. Keep this terminal open.' \
+        'Qwen обработает восемь открытых блоков WikiText. При первом запуске будут загружены модель и инструменты. Оставьте терминал открытым.'
+    if [ "$start_platform" = macos ]; then
+        start_say 'Allow 6 GiB free disk and 8 GiB unified memory. Swift 6+ and an active desktop session are required.' \
+            'Нужны 6 ГиБ места, 8 ГиБ объединённой памяти, Swift 6+ и активный сеанс рабочего стола.'
+    else
+        start_say 'Allow 6 GiB free disk and 8 GiB available RAM. No paid GPU is required.' \
+            'Нужны 6 ГиБ места и 8 ГиБ доступной оперативной памяти. Арендовать GPU не требуется.'
+    fi
+    if [ "$start_override" = x ]; then
+        start_say '[1/3] Using the Python override. The next step checks it.' \
+            '[1/3] Вы указали свой путь к Python. На следующем шаге он будет проверен.'
+    else
+        start_step 1 "$(start_say 'Prepare the pinned Python runtime' 'Подготовка Python с закреплённой версией')" bootstrap || return $?
+    fi
+    start_step 2 "$(start_say 'Check this computer' 'Проверка компьютера')" doctor || return $?
+    start_step 3 "$(start_say 'Build, run Qwen and verify the saved results' 'Сборка, прогон Qwen и проверка сохранённых результатов')" "$start_phase" || return $?
+    if [ "$start_platform" = linux ]; then
+        start_say 'Open run-manifest.json in the output directory printed above. metricVerdict reports whether the measurements met the thresholds.' \
+            'Откройте run-manifest.json в каталоге, указанном выше. Поле metricVerdict показывает, уложились ли измерения в пороги.'
+    else
+        start_say 'Read the final proof summary above. The measurement and verification reports are saved under this directory.' \
+            'Итог прогона напечатан выше. Результат измерения и отчёты проверки находятся в этом каталоге.'
+        printf '  %s/Library/Application Support/CoreLMBenchmark/real-llm-results/\n' "$HOME"
+    fi
+}
+
 usage() {
     cat <<'EOF'
+Start here / Первый запуск
+  ./corelm start
+  ./corelm start --help
+
 Usage:
   ./corelm macos doctor [options]
   ./corelm macos bootstrap [options]
@@ -113,6 +286,7 @@ EOF
 }
 
 case "${1:-}" in
+    start) shift; start_benchmark "$@"; exit $? ;;
     -h|--help|'')
         usage
         exit 0

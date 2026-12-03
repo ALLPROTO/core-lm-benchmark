@@ -6,6 +6,8 @@ on:
     paths:
       - '.github/locks/**'
       - '.github/workflows/real-qwen-linux-cpu.yml'
+      - 'corelm'
+      - 'scripts/summarize-qwen-run.py'
       - 'platforms/linux/**'
       - 'RealLLM/**'
       - 'security/verify_locked_environment.py'
@@ -33,15 +35,42 @@ jobs:
       - name: Verify the Linux host
         run: ./corelm linux doctor
       - name: Build and execute the real-Qwen regression
+        id: regression
         env:
           CORELM_LINUX_RUNTIME: ${{ runner.temp }}/corelm-linux-runtime
           CORELM_LINUX_HF_HOME: ${{ runner.temp }}/corelm-linux-model-assets
           CORELM_RUN_DIR: ${{ runner.temp }}/corelm-linux-run
         run: ./corelm linux run
       - name: Upload the complete verified run
+        id: evidence
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: corelm-real-qwen-linux-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/corelm-linux-run
           if-no-files-found: error
           retention-days: 90
+      - name: Show the benchmark result
+        if: ${{ !cancelled() }}
+        shell: bash
+        env:
+          REGRESSION_OUTCOME: ${{ steps.regression.outcome }}
+          UPLOAD_OUTCOME: ${{ steps.evidence.outcome }}
+          ARTIFACT_URL: ${{ steps.evidence.outputs.artifact-url }}
+        run: |
+          echo '## Qwen · Linux CPU' >> "$GITHUB_STEP_SUMMARY"
+          if [[ "$REGRESSION_OUTCOME" != success ]]; then
+            echo 'No verified result. Check the first failed step. / Проверенного результата нет. Откройте первый шаг с ошибкой.' >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          status=0
+          python3 -I -B scripts/summarize-qwen-run.py "$RUNNER_TEMP/corelm-linux-run" >> "$GITHUB_STEP_SUMMARY" || {
+            echo 'Could not read the measurements. / Не удалось прочитать показатели завершённого прогона.' >> "$GITHUB_STEP_SUMMARY"
+            status=1
+          }
+          if [[ "$UPLOAD_OUTCOME" == success && -n "$ARTIFACT_URL" ]]; then
+            printf '\nDownload the full run / Скачать полный результат: **Artifacts** → [corelm-real-qwen-linux-%s-%s](%s).\n' \
+              "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$ARTIFACT_URL" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo 'Artifact upload failed. / Полный архив не загружен. Проверьте шаг загрузки.' >> "$GITHUB_STEP_SUMMARY"
+          fi
+          exit "$status"

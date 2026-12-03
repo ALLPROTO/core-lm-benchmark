@@ -1,18 +1,29 @@
 # Core LM Benchmark
 
-**KV-cache compression you can verify**
+[Как запустить бенчмарк — инструкция на русском](docs/START_RU.md)
 
-Core LM is an open benchmark for measuring the size of a saved KV cache and
-how next-token predictions change after restoration. It runs a pinned Qwen
-model on public WikiText inputs and retains the complete cache files and
-per-token measurements for a separate verifier.
+Core LM runs Qwen on real WikiText, measures how much smaller its saved
+attention cache gets, and counts how often the next-token prediction stays
+the same after the cache is restored.
 
-- [Inspect the evidence without a GPU](docs/QUICKSTART.md#verify-the-published-qwen-archive-without-a-gpu)
-  to check the published archive without loading a model.
-- [Reproduce the Qwen run](docs/QUICKSTART.md) to rerun the public-validation
-  benchmark on Linux CPU or Apple Silicon.
-- [Read the Qwen and Pythia case study](docs/QWEN_PYTHIA_CASE_STUDY.md) for a
-  comparison of serialized cache size and next-token agreement after restoration.
+## Run your first benchmark in a browser
+
+You need a GitHub account. GitHub supplies the Linux machine, downloads Qwen
+and runs the benchmark. This works from Windows, macOS or Linux.
+
+1. [Create your own copy on GitHub](https://github.com/ALLPROTO/core-lm-benchmark/fork).
+   Sign in if asked, keep the defaults and select **Create fork**.
+2. Open **Actions** in **your copy**. If GitHub asks, enable workflows.
+3. Select **Real Qwen Linux CPU Regression** in the sidebar. Click **Run workflow**,
+   leave the branch on `main`, then click the green **Run workflow** button.
+4. Open the new run. When it finishes, **Summary** shows the original and
+   compressed cache sizes, how many predictions matched and the metric verdict.
+   **Artifacts** at the bottom contains the full result.
+
+If the run button is missing, check that the repository name at the top
+starts with your GitHub username and that you selected the named workflow.
+For a first look, you can [open a completed Linux run](https://github.com/ALLPROTO/core-lm-benchmark/actions/runs/46100594095).
+To measure your own computer, use the [local launch instructions](#choose-your-platform).
 
 In the published v15 Qwen run, the saved containers occupied **18,344,733
 bytes** versus **37,650,432 bytes** for dense BF16 on the same inputs. The most
@@ -72,31 +83,25 @@ contour:
 
 ## Choose your platform
 
-Fresh model runs use a source-built Apple Silicon application or a Linux
-x86_64 CPU runtime. Clone the repository and open the dispatcher help to
-choose a path.
+For Apple Silicon with macOS 14+ and Swift 6, or Ubuntu 24.04 x86_64,
+open Terminal and paste this block. Allow 8 GB of memory and at least 6 GiB
+of free disk space. The first run downloads the model and its environment.
 
 ```sh
 git clone https://github.com/ALLPROTO/core-lm-benchmark.git
 cd core-lm-benchmark
-./corelm --help
+./corelm start
 ```
+
+The launcher detects the platform, prepares Python and runs the benchmark.
+For host prerequisites, result files and recovery, see the [quickstart](docs/QUICKSTART.md).
+To inspect a saved run, [verify the published archive](docs/QUICKSTART.md#verify-the-published-qwen-archive-without-a-gpu).
+The [Qwen and Pythia case study](docs/QWEN_PYTHIA_CASE_STUDY.md) explains how to read the measurements.
 
 ### macOS application
 
-Requirements: Apple Silicon, macOS 14 or newer, Swift 6, Python 3.12.13,
-8 GB unified memory, 6 GiB free disk, and an active desktop session.
-
-```sh
-./corelm macos doctor
-./corelm macos proof
-```
-
-The proof creates a fresh hash-locked runtime, verifies model and dataset
-bytes, builds `dist/CoreLMBenchmark.app`, applies a local ad-hoc signature,
-runs real Qwen on Apple MPS, and independently replays all 1,024 decisions.
-No Apple developer account, paid certificate, Developer ID, or notarization is
-required.
+The proof needs a signed-in desktop session. It builds `dist/CoreLMBenchmark.app`,
+runs Qwen on Apple MPS and independently replays all 1,024 decisions.
 
 Build without starting the full proof:
 
@@ -151,17 +156,6 @@ See [the macOS guide](platforms/macos/README.md) and the detailed
 [build-and-verify walkthrough](platforms/macos/BUILD_AND_VERIFY.md).
 
 ### Linux CPU regression
-
-Requirements: Ubuntu 24.04 x86_64, 8 GiB available memory, and 6 GiB free
-disk. The repository includes a hash-pinned owner-local Python 3.12.13
-bootstrap.
-
-```sh
-./corelm linux bootstrap
-./corelm linux doctor
-./corelm linux build
-./corelm linux run
-```
 
 The Linux path builds a separate CPU-only, hash-locked runtime, verifies the
 same pinned model and real validation data, retains 192 containers and 1,024
