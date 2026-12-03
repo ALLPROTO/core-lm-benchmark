@@ -22,7 +22,7 @@ and runs the benchmark. This works from Windows, macOS or Linux.
 
 If the run button is missing, check that the repository name at the top
 starts with your GitHub username and that you selected the named workflow.
-For a first look, you can [open a completed Linux run](https://github.com/ALLPROTO/core-lm-benchmark/actions/runs/46100594095).
+For a first look, you can [open a completed Linux run](https://github.com/ALLPROTO/core-lm-benchmark/actions/runs/47002947646#summary-143900945836).
 To measure your own computer, use the [local launch instructions](#choose-your-platform).
 
 In the published v15 Qwen run, the saved containers occupied **18,344,733

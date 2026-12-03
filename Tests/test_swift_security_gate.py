@@ -15,6 +15,7 @@ class SwiftSecurityGateTests(unittest.TestCase):
         standalone_framework: bool,
         summary: str,
         should_pass: bool = True,
+        separate_macros: bool = False,
     ) -> list[str]:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -26,6 +27,11 @@ class SwiftSecurityGateTests(unittest.TestCase):
                 (frameworks / "Testing.framework").mkdir(parents=True)
             else:
                 developer.mkdir()
+
+            macros = developer / "usr/lib/swift/host/plugins/testing/libTestingMacros.dylib"
+            if separate_macros:
+                macros.parent.mkdir(parents=True)
+                macros.touch()
 
             arguments_log = root / "swift-arguments.txt"
             fake_swift = fake_bin / "swift"
@@ -86,6 +92,15 @@ class SwiftSecurityGateTests(unittest.TestCase):
         self.assertEqual(arguments.count("-Xswiftc"), 2)
         self.assertIn("-F", arguments)
         self.assertTrue(arguments[-1].endswith("/Library/Developer/Frameworks"))
+
+    def test_standalone_clt_loads_its_bundled_testing_macros(self):
+        arguments = self._run_gate(
+            standalone_framework=True,
+            separate_macros=True,
+            summary="Test run with 2 tests passed after 0.001 seconds.",
+        )
+        self.assertEqual(arguments[-4:-1], ["-Xswiftc", "-load-plugin-library", "-Xswiftc"])
+        self.assertTrue(arguments[-1].endswith("/usr/lib/swift/host/plugins/testing/libTestingMacros.dylib"))
 
     def test_xcode_toolchain_layout_uses_native_swiftpm_integration(self):
         arguments = self._run_gate(

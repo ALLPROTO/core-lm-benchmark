@@ -242,7 +242,7 @@ LEGACY_PRIVATE_PATH_ALLOWLIST = {
     "RealLLM/verify_voidtoken_v5_development.py": "9645dd4a456a9c7e35c0f91dc613ea4cbad97bea8b0e6d3f6090c9604cd7308b",
     "Tests/test_app_real_llm_evidence.py": "ff0419672b46fea6a77f48ec89c7b60ebab5b71362b52593534391219a100a97",
     "Tests/test_local_app_build.py": "e331cc6b9740ec311174c020a20e41fba9b2a07e444afe5af7166732511fad31",
-    "platforms/macos/Tests/SecurityValidationTests.swift": "d172c7a1c2d56736190d6a69117f5ba8916000bf893ed69cc3a05a6e755b013a",
+    "platforms/macos/Tests/SecurityValidationTests.swift": "055e867547725fabac09c69fd4e964db8710b95ccd9dd640cca07cf9c09489aa",
     "real-llm-results/aggregate.json": "ebf3bb9558282bf23265989df82a9b18c599654b5bb05d82c4e4d400f1f62265",
     "real-llm-v5-development/validation-000-007.json": "f8c900246c8dafe50ffea309ce86793822cf6fb93e438e3f16b7450bd1f9f224",
     "real-llm-v5-development/validation-008-015.json": "04ef609cf32f0828de70e6adc47eefc717b6c7c67240035d856f047450860d34",
@@ -250,6 +250,11 @@ LEGACY_PRIVATE_PATH_ALLOWLIST = {
     "real-llm-v5-development/validation-024-031.json": "ab3a981349e5d2bfcda51d5c32235499fc35af396e827b2f916ed64af769ce1e",
     "real-llm-v5-results/holdout.json": "499c067d6ccff4bf1ac4a9f98436a52fa6c414ccced495719532347b89b46167",
     "real-llm-v5-results/selection.json": "72bd149903ac84edb4d56ac7e066fa5640278845bbb5961264ae1b34854dd247",
+}
+
+# The v15 Swift test contains the same redaction examples with an older string expression.
+ARCHIVED_PRIVATE_PATH_FILES = {
+    ("platforms/macos/Tests/SecurityValidationTests.swift", "d172c7a1c2d56736190d6a69117f5ba8916000bf893ed69cc3a05a6e755b013a"),
 }
 
 
@@ -1664,7 +1669,10 @@ def _validate_tar_members(
                         "private-path exception is allowed only in the exact source archive"
                     )
                 relative = normalized[len(source_prefix) :]
-                if LEGACY_PRIVATE_PATH_ALLOWLIST.get(relative) != member_digest:
+                if (
+                    LEGACY_PRIVATE_PATH_ALLOWLIST.get(relative) != member_digest
+                    and (relative, member_digest) not in ARCHIVED_PRIVATE_PATH_FILES
+                ):
                     raise PortfolioReleaseError(
                         f"source private-path file is not hard-allowlisted: {relative}"
                     )

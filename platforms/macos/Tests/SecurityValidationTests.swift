@@ -1500,25 +1500,24 @@ struct SecurityValidationTests {
             top1Agreement: 0.9951171875
         )
 
-        let expected = Data(
-            (
-                "{\"application_executable_sha256\":\"\(executableDigest)\"," +
-                "\"compression_ratio_vs_bf16\":\"2.052384\"," +
-                "\"delta_nll_nat_per_token\":\"-0.000008\"," +
-                "\"metric_verdict\":\"PASS\",\"module_states\":{" +
-                "\"compression\":\"COMPLETE\"," +
-                "\"heavy_replay\":\"PASS\",\"kv_cache\":\"COMPLETE\"," +
-                "\"primary_evidence\":\"COMPLETE\"," +
-                "\"qwen_model\":\"COMPLETE\"}," +
-                "\"receipt_sha256\":\"\(receiptDigest)\"," +
-                "\"result_sha256\":\"\(resultDigest)\"," +
-                "\"run_identifier\":\"\(runIdentifier)\"," +
-                "\"schema_version\":1," +
-                "\"status\":\"CAPTURE_RESULT_READY\"," +
-                "\"top1_agreement\":\"0.995117\"," +
-                "\"verifier_state\":\"PASS\"}\n"
-            ).utf8
-        )
+        let expectedJSON = [
+            "{\"application_executable_sha256\":\"\(executableDigest)\",",
+            "\"compression_ratio_vs_bf16\":\"2.052384\",",
+            "\"delta_nll_nat_per_token\":\"-0.000008\",",
+            "\"metric_verdict\":\"PASS\",\"module_states\":{",
+            "\"compression\":\"COMPLETE\",",
+            "\"heavy_replay\":\"PASS\",\"kv_cache\":\"COMPLETE\",",
+            "\"primary_evidence\":\"COMPLETE\",",
+            "\"qwen_model\":\"COMPLETE\"},",
+            "\"receipt_sha256\":\"\(receiptDigest)\",",
+            "\"result_sha256\":\"\(resultDigest)\",",
+            "\"run_identifier\":\"\(runIdentifier)\",",
+            "\"schema_version\":1,",
+            "\"status\":\"CAPTURE_RESULT_READY\",",
+            "\"top1_agreement\":\"0.995117\",",
+            "\"verifier_state\":\"PASS\"}\n",
+        ].joined()
+        let expected = Data(expectedJSON.utf8)
         let observed = try Data(contentsOf: readyFile)
         #expect(observed == expected)
 

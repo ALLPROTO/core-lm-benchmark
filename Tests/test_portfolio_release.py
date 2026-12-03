@@ -1993,6 +1993,28 @@ class PortfolioReleaseTests(unittest.TestCase):
                     reject_absolute_paths=False,
                 )
 
+        # A reviewed Swift test remains bound to both its exact bytes and its path.
+        swift_path = "platforms/macos/Tests/SecurityValidationTests.swift"
+        current = (ROOT / swift_path).read_bytes()
+        with tempfile.TemporaryDirectory() as temporary:
+            archive = Path(temporary) / "source.tar.gz"
+            def check(path, payload):
+                archive.write_bytes(
+                    self._tar_gzip([("core-lm-benchmark/" + path, payload)], comment=COMMIT)
+                )
+                portfolio._validate_tar(
+                    archive,
+                    label="source archive",
+                    source_commit=COMMIT,
+                    source_prefix="core-lm-benchmark/",
+                    reject_absolute_paths=False,
+                )
+            check(swift_path, current)
+            with self.assertRaisesRegex(portfolio.PortfolioReleaseError, "not hard-allowlisted"):
+                check(swift_path, current + b"\n")
+            with self.assertRaisesRegex(portfolio.PortfolioReleaseError, "not hard-allowlisted"):
+                check("fixtures/moved.swift", current)
+
         class LargeStream:
             def __init__(self):
                 self.remaining = 65

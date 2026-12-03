@@ -246,9 +246,8 @@ PY_ARCHIVE
         start_say 'Open run-manifest.json in the output directory printed above. metricVerdict reports whether the measurements met the thresholds.' \
             'Откройте run-manifest.json в каталоге, указанном выше. Поле metricVerdict показывает, уложились ли измерения в пороги.'
     else
-        start_say 'Read the final proof summary above. The measurement and verification reports are saved under this directory.' \
-            'Итог прогона напечатан выше. Результат измерения и отчёты проверки находятся в этом каталоге.'
-        printf '  %s/Library/Application Support/CoreLMBenchmark/real-llm-results/\n' "$HOME"
+        start_say 'In Finder, press Shift-Command-G and paste the path shown next to “Result file”.' \
+            'В Finder нажмите Shift-Command-G и вставьте путь из строки «Файл результата».'
     fi
 }
 
