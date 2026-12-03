@@ -102,6 +102,7 @@ The [Qwen and Pythia case study](docs/QWEN_PYTHIA_CASE_STUDY.md) explains how to
 
 The proof needs a signed-in desktop session. It builds `dist/CoreLMBenchmark.app`,
 runs Qwen on Apple MPS and independently replays all 1,024 decisions.
+Local ad-hoc signing lets you run this build without paying for Apple notarization.
 
 Build without starting the full proof:
 
@@ -135,12 +136,14 @@ layouts are admission candidates only. The exact Qwen profile remains the only
 registered evidence model; this command produces no model execution, metric,
 or PASS claim.
 
-If Python 3.12.13 is missing, the optional owner-local bootstrap downloads the
+To diagnose Mac setup separately, prepare Python 3.12.13 and then check the host.
+The bootstrap downloads the
 fixed `astral-sh/python-build-standalone` archive and verifies SHA-256
 `62aeee6161d57303a71a138b75fd5cc6fb8c89c4b1d9c7f0a052d89fa0b6652b`:
 
 ```sh
 ./corelm macos bootstrap
+./corelm macos doctor
 ```
 
 Prepare a hash-checked wheelhouse and model cache for later offline proofs:
