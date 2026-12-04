@@ -12,18 +12,27 @@ You need a GitHub account. GitHub supplies the Linux machine, downloads Qwen
 and runs the benchmark. This works from Windows, macOS or Linux.
 
 1. [Create your own copy on GitHub](https://github.com/ALLPROTO/core-lm-benchmark/fork).
-   Sign in if asked, keep the defaults and select **Create fork**.
-2. Open **Actions** in **your copy**. If GitHub asks, enable workflows.
-3. Select **Real Qwen Linux CPU Regression** in the sidebar. Click **Run workflow**,
-   leave the branch on `main`, then click the green **Run workflow** button.
-4. Open the new run. When it finishes, **Summary** shows the original and
-   compressed cache sizes, how many predictions matched and the metric verdict.
-   **Artifacts** at the bottom contains the full result.
+   Sign in if asked, keep the defaults and select **Create fork**. If you already
+   have a fork, open it. Your username should appear before the repository name.
+2. Open **Actions** in your copy. On a phone, look under **More**. If GitHub
+   asks, enable workflows.
+3. In the **Workflows** list, choose **Real Qwen Linux CPU Regression**. On a
+   phone, tap the icon to the left of **All workflows** (labelled **Open Actions**)
+   to show the list. Click **Run workflow**, leave the branch on `main`, then
+   confirm with the second **Run workflow** button.
+4. Open the new row marked **Manually run** with your username. Refresh if the
+   row hasn't appeared yet. When it finishes, scroll down on **Summary** to
+   **Qwen · Linux CPU** for the verdict, cache sizes and matching predictions.
+   Download the full result under **Artifacts**.
 
-If the run button is missing, check that the repository name at the top
-starts with your GitHub username and that you selected the named workflow.
-For a first look, you can [open a completed Linux run](https://github.com/ALLPROTO/core-lm-benchmark/actions/runs/47002947646#summary-143900945836).
+If you see **Summary** and a run number while looking for the run button,
+you opened a past run. Return to **Actions** in your fork and select the
+workflow from the menu in step 3.
+For a first look, [open a completed Linux run](https://github.com/ALLPROTO/core-lm-benchmark/actions/runs/47002947646#summary-143900945836). If only **Success** is visible, sign in to see the measurements.
 To measure your own computer, use the [local launch instructions](#choose-your-platform).
+
+First time here? Tell us which step stopped you or which numbers you found
+in your own summary. [Share first-run feedback in the public thread](https://github.com/ALLPROTO/core-lm-benchmark/issues/44).
 
 In the published v15 Qwen run, the saved containers occupied **18,344,733
 bytes** versus **37,650,432 bytes** for dense BF16 on the same inputs. The most
